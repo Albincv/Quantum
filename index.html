@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Book a PlayStation 5 or VR session at Quantum Galaxy. Choose a time and reserve online.">
+  <meta name="theme-color" content="#08070e">
+  <title>Quantum Galaxy | Gaming Lounge</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="logo-temporarily-hidden">
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="Quantum Galaxy home">
+        <img src="/assets/brand-logo.jpe" alt="" class="brand-image">
+        <span>QUANTUM GALAXY</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="#pricing">Pricing</a>
+        <button id="accountNav" class="nav-button" type="button" hidden>Player hub</button>
+        <button id="staffNav" class="nav-button" type="button" hidden>Staff desk</button>
+      </nav>
+      <div class="header-actions">
+        <span id="headerUser" class="header-user" hidden></span>
+        <button id="authButton" class="btn btn-outline btn-sm" type="button">Sign in</button>
+        <button class="btn btn-primary btn-sm" type="button" data-book="ps5">Book a session</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="real-hero">
+      <div class="container real-hero-grid">
+        <div>
+          <p class="eyebrow"><span class="pulse-dot"></span> A focused gaming lounge experience</p>
+          <h1>Good games.<br><span class="hero-accent">One setup at a time.</span></h1>
+          <p class="hero-copy">Reserve the PlayStation 5 or VR setup for a time that works for you. Regular sessions run 4 PM–midnight; GTA VI event hours are separate.</p>
+          <div class="hero-actions">
+            <button class="btn btn-primary btn-lg" type="button" data-book="ps5">Book PS5</button>
+            <button class="btn btn-secondary btn-lg" type="button" data-book="vr">Book VR</button>
+          </div>
+          <p class="capacity-note">One PS5 setup and one VR setup. Each can host one booking at a time.</p>
+          <p class="capacity-note">Gaming café hours: 3:30 PM–midnight. Regular PS5 and VR bookings start at 4 PM.</p>
+        </div>
+        <div class="hero-logo-wrap">
+          <img src="/assets/brand-logo.jpe" alt="Quantum Galaxy logo" class="hero-logo">
+        </div>
+      </div>
+    </section>
+
+    <section class="real-section" id="pricing">
+      <div class="container">
+        <div class="section-heading">
+          <p class="eyebrow">Straightforward rates</p>
+          <h2>Choose your session</h2>
+          <p class="muted">Rates shown are before member-tier savings. Earn XP as you play; higher tiers unlock discounts.</p>
+        </div>
+        <div class="real-card-grid">
+          <article class="real-card">
+            <p class="card-kicker">PlayStation 5 · hourly</p>
+            <h3>One screen, your group</h3>
+            <p class="muted">The hourly rate is based on the number of players in your group.</p>
+            <ul class="rate-list">
+              <li><span>1 player</span><strong>₹200 / hour</strong></li>
+              <li><span>2 players</span><strong>₹300 / hour</strong></li>
+              <li><span>3 players</span><strong>₹360 / hour</strong></li>
+              <li><span>4 players</span><strong>₹400 / hour</strong></li>
+            </ul>
+            <button class="btn btn-primary" type="button" data-book="ps5">Reserve PS5</button>
+          </article>
+          <article class="real-card">
+            <p class="card-kicker">Virtual Reality</p>
+            <h3>VR session</h3>
+            <p class="muted">Book in 20-minute blocks. The single VR setup is reserved for your session.</p>
+            <div class="large-rate">₹100 <span>/ 20 minutes</span></div>
+            <button class="btn btn-secondary" type="button" data-book="vr">Reserve VR</button>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="gta-section" id="gta6">
+      <div class="container gta-card">
+        <div>
+          <p class="eyebrow">GTA VI pre-booking · from 19 November 2026</p>
+          <h2>GTA VI</h2>
+          <p class="muted">GTA VI release bookings start 19 November at ₹250 per hour, from 10 AM to midnight. The daily 1–3 PM break and launch-day booked times still apply.</p>
+        </div>
+        <div class="hero-actions">
+          <a class="btn btn-secondary btn-lg" href="/gta6">Open booking calendar</a>
+          <button class="btn btn-primary btn-lg" type="button" data-book="gta6">Request a slot</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="accountSection" class="real-section" hidden>
+      <div class="container">
+        <div class="section-heading">
+          <p class="eyebrow">Your player profile</p>
+          <h2>Player hub</h2>
+        </div>
+        <div class="member-hub-grid">
+          <article class="member-pass">
+            <div class="member-pass-top">
+              <span class="pass-brand">QUANTUM GALAXY</span>
+              <span id="memberTierBadge" class="tier-badge">ROOKIE</span>
+            </div>
+            <div class="member-pass-main">
+              <div>
+                <p class="pass-label">PLAYER</p>
+                <h3 id="memberName"></h3>
+                <p class="pass-label">MEMBER ID</p>
+                <p id="memberId" class="member-id-value"></p>
+              </div>
+              <img id="memberQr" class="member-qr" alt="Membership QR code" hidden>
+            </div>
+            <div class="pass-points">
+              <span>LOYALTY POINTS</span>
+              <strong id="memberPoints">0</strong>
+            </div>
+          </article>
+          <article class="progress-card">
+            <p class="card-kicker">LEVEL PROGRESS</p>
+            <div class="progress-title">
+              <h3 id="progressTier">Rookie</h3>
+              <span id="progressTarget"></span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-label="Progress to next membership tier" aria-valuemin="0" aria-valuemax="100">
+              <span id="tierProgress"></span>
+            </div>
+            <p id="progressCopy" class="muted"></p>
+            <ul id="tierPerks" class="tier-perks"></ul>
+            <div id="achievementList" class="achievement-list"></div>
+          </article>
+        </div>
+        <div id="memberStats" class="member-stats"></div>
+        <section class="hub-panel member-promo-panel">
+          <div class="panel-heading">
+            <div><p class="card-kicker">FROM THE LOUNGE</p><h3>On the radar</h3></div>
+          </div>
+          <div id="memberPromotions" class="member-promotions">
+            <p class="empty-state">Loading lounge updates…</p>
+          </div>
+        </section>
+        <div class="member-content-grid">
+          <section class="hub-panel">
+            <div class="panel-heading">
+              <div><p class="card-kicker">USE YOUR POINTS</p><h3>Rewards</h3></div>
+            </div>
+            <div id="rewardList" class="reward-grid"></div>
+            <h4 class="subsection-title">Your vouchers</h4>
+            <div id="voucherList" class="ledger-list"></div>
+          </section>
+          <section class="hub-panel">
+            <div class="panel-heading">
+              <div><p class="card-kicker">YOUR JOURNEY</p><h3>Recent activity</h3></div>
+            </div>
+            <div id="ledgerList" class="ledger-list"></div>
+          </section>
+        </div>
+        <section class="hub-panel bookings-panel">
+          <div class="panel-heading"><div><p class="card-kicker">UPCOMING & PAST</p><h3>My bookings</h3></div></div>
+          <div id="bookingList" class="booking-list"></div>
+        </section>
+      </div>
+    </section>
+
+    <section id="staffSection" class="real-section" hidden>
+      <div class="container">
+        <div class="section-heading staff-heading">
+          <div>
+            <p class="eyebrow">Staff only</p>
+            <h2>Staff operations</h2>
+          </div>
+          <label class="staff-date">Date <input id="staffDate" type="date"></label>
+        </div>
+        <div id="staffSummary" class="staff-summary"></div>
+        <div class="staff-tools-grid">
+          <section class="hub-panel">
+            <div class="panel-heading"><div><p class="card-kicker">WALK-IN CUSTOMER</p><h3>Create member account</h3></div></div>
+            <p class="muted">Register a guest at the desk. A one-time password is shown after account creation so you can hand it to them if needed.</p>
+            <form id="walkinForm" class="staff-form">
+              <label>Full name<input name="name" minlength="2" maxlength="80" autocomplete="name" required></label>
+              <label>Phone<input name="phone" type="tel" minlength="10" maxlength="20" autocomplete="tel" required></label>
+              <label>Email <span class="muted">(optional)</span><input name="email" type="email" maxlength="150" autocomplete="email"></label>
+              <button class="btn btn-primary" type="submit">Create member</button>
+              <p id="walkinError" class="form-error" hidden></p>
+            </form>
+            <div id="walkinResult" class="staff-result" hidden></div>
+          </section>
+          <section class="hub-panel">
+            <div class="panel-heading"><div><p class="card-kicker">MEMBER SERVICES</p><h3>Find a member</h3></div></div>
+            <form id="memberLookupForm" class="staff-form">
+              <label>Member ID, phone, or booking reference<input id="memberLookupQuery" name="query" required placeholder="QG-000001, phone, or booking reference"></label>
+              <button class="btn btn-outline" type="submit">Search member</button>
+              <p id="memberLookupError" class="form-error" hidden></p>
+            </form>
+            <div id="memberLookupResult" class="staff-result" hidden></div>
+            <form id="bonusForm" class="bonus-form" hidden>
+              <h4>Award loyalty points</h4>
+              <label>Points<input name="points" type="number" min="1" max="200" value="50" required></label>
+              <label>Reason<input name="reason" maxlength="120" placeholder="Visit milestone, referral, etc." required></label>
+              <button class="btn btn-primary" type="submit">Award points</button>
+              <p id="bonusError" class="form-error" hidden></p>
+            </form>
+          </section>
+          <section class="hub-panel">
+            <div class="panel-heading"><div><p class="card-kicker">HARDWARE</p><h3>Setup status</h3></div></div>
+            <div id="stationList" class="station-admin-list"></div>
+          </section>
+          <section class="hub-panel">
+            <div class="panel-heading"><div><p class="card-kicker">REPORTING</p><h3>Export customer data</h3></div></div>
+            <p class="muted">Download users, bookings, the points ledger, and vouchers as a real Excel workbook. Login credentials and session tokens are never included.</p>
+            <button id="exportXlsxButton" class="btn btn-outline" type="button">Download .xlsx</button>
+            <p id="exportError" class="form-error" hidden></p>
+          </section>
+        </div>
+        <div class="staff-tools-grid marketing-tools-grid">
+          <section class="hub-panel">
+            <div class="panel-heading"><div><p class="card-kicker">LIMITED REDEMPTIONS</p><h3>Promo codes</h3></div></div>
+            <p class="muted">Create fixed-amount or percentage discounts and set the total number of bookings that can use each code.</p>
+            <form id="promoCodeForm" class="staff-form">
+              <input id="promoCodeId" name="id" type="hidden">
+              <label>Code<input name="code" maxlength="30" pattern="[A-Za-z0-9_\-]{3,30}" autocomplete="off" required placeholder="GALAXY20"></label>
+              <div class="marketing-form-row">
+                <label>Discount type
+                  <select name="discount_type" required>
+                    <option value="percentage">Percentage</option>
+                    <option value="fixed">Fixed amount (₹)</option>
+                  </select>
+                </label>
+                <label>Discount value<input name="discount_value" type="number" min="1" max="100" step="1" required value="10"></label>
+              </div>
+              <label>Maximum redemptions<input name="max_uses" type="number" min="1" max="1000000" step="1" required value="50"></label>
+              <label class="marketing-checkbox"><input name="active" type="checkbox" checked> Active for new bookings</label>
+              <div class="marketing-form-actions">
+                <button id="promoCodeSave" class="btn btn-primary" type="submit">Create promo code</button>
+                <button class="btn btn-outline" type="button" data-reset-promo-code hidden>Cancel edit</button>
+              </div>
+              <p id="promoCodeError" class="form-error" hidden></p>
+            </form>
+            <div id="promoCodeList" class="marketing-list"></div>
+          </section>
+          <section class="hub-panel">
+            <div class="panel-heading"><div><p class="card-kicker">MEMBER FEED</p><h3>Lounge promotions</h3></div></div>
+            <p class="muted">Publish short announcements in the player hub. You can edit, pause, or remove them any time.</p>
+            <form id="promotionForm" class="staff-form">
+              <input id="promotionId" name="id" type="hidden">
+              <label>Headline<input name="title" maxlength="80" required placeholder="Weekend bonus XP"></label>
+              <label>Message<textarea name="message" maxlength="400" rows="3" required placeholder="Share an offer, event, or lounge update."></textarea></label>
+              <label class="marketing-checkbox"><input name="active" type="checkbox" checked> Show in player hub</label>
+              <div class="marketing-form-actions">
+                <button id="promotionSave" class="btn btn-primary" type="submit">Publish promotion</button>
+                <button class="btn btn-outline" type="button" data-reset-promotion hidden>Cancel edit</button>
+              </div>
+              <p id="promotionError" class="form-error" hidden></p>
+            </form>
+            <div id="promotionList" class="marketing-list"></div>
+          </section>
+        </div>
+        <section class="hub-panel staff-bookings-panel">
+          <div class="panel-heading"><div><p class="card-kicker">GTA VI PRE-BOOKING</p><h3>Requests awaiting approval</h3></div></div>
+          <div id="gta6ApprovalList" class="booking-list"></div>
+        </section>
+        <section class="hub-panel staff-bookings-panel">
+          <div class="panel-heading"><div><p class="card-kicker">DAILY OPERATIONS</p><h3>Bookings</h3></div></div>
+          <div id="staffBookingList" class="booking-list"></div>
+        </section>
+        <section class="hub-panel staff-vouchers-panel">
+          <div class="panel-heading"><div><p class="card-kicker">REDEMPTIONS</p><h3>Open member vouchers</h3></div></div>
+          <div id="staffVoucherList" class="ledger-list"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="/" aria-label="Quantum Galaxy home">
+        <img src="/assets/brand-logo.jpe" alt="" class="brand-image">
+        <span>QUANTUM GALAXY</span>
+      </a>
+      <div class="footer-info">
+        <p class="footer-hours"><strong>Gaming café</strong><span>3:30 PM–midnight</span></p>
+        <div class="footer-links" aria-label="Contact Quantum Galaxy">
+          <a class="footer-icon-link" href="https://wa.me/919037004160" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp 9037004160" title="WhatsApp">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 11.8a8.2 8.2 0 0 1-12.1 7.1L3 20l1.2-4.9a8.2 8.2 0 1 1 16-3.3Z"/><path d="M9 8.2c.2-.5.4-.5.7-.5h.5c.2 0 .4.1.5.4l.7 1.7c.1.2.1.4 0 .6l-.5.7c-.2.2-.2.4 0 .6.4.7 1.1 1.3 1.8 1.7.2.1.4.1.6-.1l.7-.8c.2-.2.4-.2.6-.1l1.6.8c.2.1.3.3.3.5-.1.6-.4 1.2-.9 1.5-.5.4-1.2.5-2 .2-1.1-.3-2.4-1-3.6-2.1-1-.9-1.8-2.1-2.1-3.1-.3-.8-.1-1.5.3-2Z"/></svg>
+            <span>WhatsApp</span>
+          </a>
+          <a class="footer-icon-link" href="tel:+919037004160" aria-label="Call 9037004160" title="Call">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.1 3.8 9.5 3c.6-.2 1.2.1 1.4.7l1.2 3.1c.2.5 0 1-.4 1.4l-1.5 1.2a14 14 0 0 0 4.4 4.4l1.2-1.5c.3-.4.9-.6 1.4-.4l3.1 1.2c.6.2.9.8.7 1.4l-.8 2.4c-.2.6-.8 1-1.4 1C10.8 18 6 13.2 6.1 6.5c0-1.3.4-2.3 1-2.7Z"/></svg>
+            <span>Call</span>
+          </a>
+          <a class="footer-icon-link" href="https://www.instagram.com/quantumgalaxy.in/" target="_blank" rel="noopener noreferrer" aria-label="Instagram quantumgalaxy.in" title="Instagram">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle class="icon-fill" cx="17.7" cy="6.5" r="1"/></svg>
+            <span>Instagram</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <div id="siteMessage" class="site-message" role="status" aria-live="polite"></div>
+
+  <div id="authModal" class="modal-overlay" hidden>
+    <section class="modal-container auth-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <header class="modal-header">
+        <div>
+          <p class="eyebrow">Quantum Galaxy account</p>
+          <h2 id="authTitle">Sign in to continue</h2>
+        </div>
+        <button class="modal-close-btn" type="button" data-close="authModal" aria-label="Close">&times;</button>
+      </header>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-auth-tab="login">Sign in</button>
+        <button type="button" class="auth-tab" data-auth-tab="register">Create account</button>
+      </div>
+      <form id="loginForm" class="auth-form">
+        <label>Email, phone, or member ID
+          <input name="identifier" autocomplete="username" required>
+        </label>
+        <label>Password
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+        <p class="form-error" id="loginError" hidden></p>
+      </form>
+      <form id="registerForm" class="auth-form" hidden>
+        <label>Full name
+          <input name="name" autocomplete="name" minlength="2" required>
+        </label>
+        <label>Email
+          <input name="email" type="email" autocomplete="email" required>
+        </label>
+        <label>Phone
+          <input name="phone" type="tel" autocomplete="tel" required>
+        </label>
+        <label>Password (at least 8 characters)
+          <input name="password" type="password" autocomplete="new-password" minlength="8" required>
+        </label>
+        <button class="btn btn-primary" type="submit">Create account</button>
+        <p class="form-error" id="registerError" hidden></p>
+      </form>
+    </section>
+  </div>
+
+  <div id="bookingModal" class="modal-overlay" hidden>
+    <section class="modal-container booking-modal" role="dialog" aria-modal="true" aria-labelledby="bookingTitle">
+      <header class="modal-header">
+        <div>
+          <p class="eyebrow">Live availability</p>
+          <h2 id="bookingTitle">Reserve a session</h2>
+        </div>
+        <button class="modal-close-btn" type="button" data-close="bookingModal" aria-label="Close">&times;</button>
+      </header>
+      <form id="bookingForm" class="booking-form">
+        <label>Session
+          <select id="bookingType" name="bookingType">
+            <option value="ps5">PlayStation 5</option>
+            <option value="vr">VR</option>
+            <option value="gta6">GTA VI pre-booking</option>
+          </select>
+        </label>
+        <label id="playerCountField">Players
+          <select id="playerCount" name="playerCount">
+            <option value="1">1 player · ₹200/hour</option>
+            <option value="2">2 players · ₹300/hour</option>
+            <option value="3">3 players · ₹360/hour</option>
+            <option value="4">4 players · ₹400/hour</option>
+          </select>
+        </label>
+        <label>Session length
+          <select id="bookingDuration" name="duration"></select>
+        </label>
+        <ol class="booking-progress" aria-label="Booking steps">
+          <li id="bookingProgressDate" class="active" aria-current="step"><span>1</span>Date</li>
+          <li id="bookingProgressTime"><span>2</span>Time &amp; review</li>
+        </ol>
+        <section id="bookingDateStep" class="booking-step" aria-labelledby="bookingDateTitle">
+          <h3 id="bookingDateTitle">Choose your date</h3>
+          <p class="muted">Pick a day first. We’ll show the available times for your session next.</p>
+          <p id="bookingHoursNote" class="booking-hours-note"></p>
+          <label>Date
+            <input id="bookingDate" name="date" type="date" required>
+          </label>
+          <button id="bookingContinueToTimes" class="btn btn-primary" type="button">See available times <span aria-hidden="true">→</span></button>
+        </section>
+        <section id="bookingTimeStep" class="booking-step" aria-labelledby="bookingTimeTitle" hidden>
+          <div class="booking-date-summary">
+            <button id="bookingBackToDate" class="date-back-button" type="button" aria-label="Go back to date selection"><span aria-hidden="true">←</span> Date</button>
+            <div><p class="card-kicker">YOUR DATE</p><strong id="bookingSelectedDate"></strong></div>
+          </div>
+          <h3 id="bookingTimeTitle">Choose your start time</h3>
+          <fieldset class="slot-fieldset">
+            <legend>Available start times</legend>
+            <div class="booking-slot-legend" aria-label="Time slot legend">
+              <span><i class="legend-dot available"></i>Available</span>
+              <span><i class="legend-dot booked"></i>Unavailable</span>
+              <span><i class="legend-dot selected"></i>Selected</span>
+            </div>
+            <div id="slotGrid" class="slot-grid" role="group" aria-label="Available session start times"></div>
+            <p id="slotMessage" class="muted" aria-live="polite">Choose a start time. Your session reserves consecutive one-hour slots.</p>
+          </fieldset>
+          <div id="bookingSlotRange" class="booking-slot-range" aria-live="polite" hidden></div>
+          <div id="promoCodeEntry" class="promo-code-entry">
+            <label for="bookingPromoCode">Promo code <span class="muted">(optional)</span></label>
+            <div class="promo-code-controls">
+              <input id="bookingPromoCode" type="text" maxlength="30" autocomplete="off" placeholder="Enter code">
+              <button id="applyPromoCode" class="btn btn-outline" type="button">Apply</button>
+            </div>
+            <p id="promoCodeStatus" class="muted" aria-live="polite"></p>
+          </div>
+          <div class="booking-total">
+            <span>Estimated total</span>
+            <strong id="bookingPrice">—</strong>
+            <small id="bookingPriceNote"></small>
+          </div>
+          <button id="confirmBooking" class="btn btn-primary" type="submit" disabled>Confirm booking</button>
+          <p id="bookingError" class="form-error" hidden></p>
+        </section>
+      </form>
+    </section>
+  </div>
+
+  <div id="confirmationModal" class="modal-overlay" hidden>
+    <section class="modal-container confirmation-modal" role="dialog" aria-modal="true" aria-labelledby="confirmationTitle">
+      <button class="modal-close-btn" type="button" data-close="confirmationModal" aria-label="Close">&times;</button>
+      <p class="eyebrow">Booking confirmed</p>
+      <h2 id="confirmationTitle">Your session is reserved</h2>
+      <article id="bookingTicket" class="booking-ticket">
+        <div class="ticket-heading">
+          <div><p class="ticket-kicker">QUANTUM GALAXY</p><p class="ticket-type">SESSION PASS</p></div>
+          <span id="ticketStatus" class="ticket-status">CONFIRMED</span>
+        </div>
+        <div class="ticket-main">
+          <div class="ticket-player">
+            <span>PLAYER</span>
+            <strong id="ticketPlayerName"></strong>
+            <small id="ticketSessionType"></small>
+          </div>
+          <div class="ticket-qr-wrap">
+            <img id="bookingTicketQr" alt="QR code for this booking" hidden>
+            <span id="bookingTicketQrPlaceholder" role="status">Preparing your QR pass…</span>
+          </div>
+        </div>
+        <div class="ticket-reference">
+          <span>BOOKING REFERENCE</span>
+          <strong id="ticketReference"></strong>
+        </div>
+        <div class="ticket-details-grid">
+          <div><span>DATE</span><strong id="ticketDate"></strong></div>
+          <div><span>TIME</span><strong id="ticketTime"></strong></div>
+          <div><span>DURATION</span><strong id="ticketDuration"></strong></div>
+          <div><span>SETUP</span><strong id="ticketSetup"></strong></div>
+        </div>
+        <div class="ticket-payment">
+          <div><span id="ticketPaymentLabel">AMOUNT DUE AT THE LOUNGE</span><small>Payment is not collected online.</small></div>
+          <strong id="ticketAmount"></strong>
+        </div>
+      </article>
+      <p id="ticketNote" class="ticket-note"></p>
+      <div class="ticket-actions">
+        <button id="printBookingTicket" class="btn btn-outline" type="button">Print ticket</button>
+        <button class="btn btn-primary" type="button" data-close="confirmationModal">Done</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

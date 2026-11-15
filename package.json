@@ -1,0 +1,9 @@
+{
+  "name": "quantum-galaxy-lounge",
+  "private": true,
+  "description": "Quantum Galaxy lounge desk and GTA VI launch-night bookings",
+  "scripts": {
+    "start": "npm start --prefix backend",
+    "install:all": "npm install --prefix backend"
+  }
+}
