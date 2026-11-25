@@ -1,8 +1,6 @@
 const API = '/api';
 const TOKEN_KEY = 'quantum-galaxy-session';
 const PS5_RATES = { 1: 200, 2: 300, 3: 360, 4: 400 };
-const GTA6_RATE = 250;
-const GTA6_START_DATE = '2026-11-19';
 const VR_RATE_PER_20_MINUTES = 100;
 
 let token = localStorage.getItem(TOKEN_KEY) || '';
@@ -13,6 +11,8 @@ let currentLedger = [];
 let currentPromotions = [];
 let membershipTiers = [];
 let membershipRewards = [];
+let staffRewards = [];
+let staffRewardStats = [];
 let currentLookupMember = null;
 let staffPromoCodes = [];
 let staffPromotions = [];
@@ -73,14 +73,6 @@ function addDaysToLocalDate(days) {
   return localDateString(date);
 }
 
-function gta6DateBounds() {
-  const today = localDateString();
-  return {
-    min: today > GTA6_START_DATE ? today : GTA6_START_DATE,
-    max: addDaysToLocalDate(180)
-  };
-}
-
 function formatTimeSlot(value) {
   const [hour, minute] = value.split(':').map(Number);
   const suffix = hour < 12 ? 'AM' : 'PM';
@@ -123,6 +115,7 @@ function closeModal(id) {
 }
 
 function showAuth(mode = 'login') {
+  window.qgExperience?.closeDrawer?.();
   setAuthMode(mode);
   openModal('authModal');
 }
@@ -141,10 +134,19 @@ function setLoggedIn(user) {
   currentUser = user;
   document.body.classList.toggle('staff-mode', user.role === 'staff');
   byId('authButton').textContent = 'Sign out';
-  byId('headerUser').textContent = user.name;
+  byId('authButton').hidden = true;
+  byId('headerUser').textContent = user.username ? `@${user.username}` : user.name;
   byId('headerUser').hidden = false;
   byId('accountNav').hidden = user.role === 'staff';
   byId('staffNav').hidden = user.role !== 'staff';
+  const menuButton = byId('memberMenuButton');
+  const headerAvatar = byId('headerAvatar');
+  if (menuButton) {
+    menuButton.hidden = false;
+    menuButton.setAttribute('aria-label', `Open ${user.username ? `@${user.username}` : user.name}'s player menu`);
+  }
+  if (headerAvatar) headerAvatar.src = `/assets/avatars/${user.avatar || 'nova'}.jpg`;
+  window.qgExperience?.syncHeader?.();
 }
 
 function setLoggedOut() {
@@ -160,9 +162,12 @@ function setLoggedOut() {
   localStorage.removeItem(TOKEN_KEY);
   document.body.classList.remove('staff-mode');
   byId('authButton').textContent = 'Sign in';
+  byId('authButton').hidden = false;
   byId('headerUser').hidden = true;
   byId('accountNav').hidden = true;
   byId('staffNav').hidden = true;
+  byId('memberMenuButton').hidden = true;
+  window.qgExperience?.closeDrawer?.();
   byId('accountSection').hidden = true;
   byId('staffSection').hidden = true;
   byId('walkinResult').hidden = true;
@@ -172,7 +177,13 @@ function setLoggedOut() {
   byId('memberLookupQuery').value = '';
   byId('bonusForm').hidden = true;
   byId('bonusForm').reset();
-  byId('memberQr').hidden = true;
+  ['memberQr', 'passCardQr', 'drawerPassQr'].forEach((id) => {
+    const image = byId(id);
+    if (!image) return;
+    image.hidden = true;
+    image.removeAttribute('src');
+  });
+  if (byId('passQrFallback')) byId('passQrFallback').hidden = false;
   if (qrObjectUrl) URL.revokeObjectURL(qrObjectUrl);
   qrObjectUrl = '';
   if (bookingQrObjectUrl) URL.revokeObjectURL(bookingQrObjectUrl);
@@ -226,9 +237,11 @@ async function refreshAccount() {
 function renderAccount() {
   if (!currentUser) return;
   byId('memberName').textContent = currentUser.name;
+  byId('memberUsername').textContent = currentUser.username ? `@${currentUser.username}` : '';
   byId('memberId').textContent = currentUser.member_id;
   byId('memberTierBadge').textContent = String(currentUser.membership_tier).toUpperCase();
   byId('memberPoints').textContent = Number(currentUser.loyalty_points).toLocaleString();
+  byId('memberXp').textContent = Number(currentUser.tier_points).toLocaleString();
   const tierIndex = Math.max(0, membershipTiers.findIndex((tier) => tier.name === currentUser.membership_tier));
   const tier = membershipTiers[tierIndex];
   const nextTier = membershipTiers[tierIndex + 1];
@@ -241,9 +254,28 @@ function renderAccount() {
   byId('tierProgress').style.width = `${progress}%`;
   byId('tierProgress').parentElement.setAttribute('aria-valuenow', String(Math.round(progress)));
   byId('progressCopy').textContent = nextTier
-    ? `${tierPoints} / ${nextTier.min} lifetime XP · earn 10 XP per completed hour.`
+    ? `${tierPoints.toLocaleString()} / ${nextTier.min} lifetime XP · earn 10 XP and 10 reward points per completed hour. Spending reward points never lowers your tier.`
     : `${tierPoints.toLocaleString()} lifetime XP · you have reached the top tier.`;
   byId('tierPerks').innerHTML = tier.perks.map((perk) => `<li>${escapeHtml(perk)}</li>`).join('');
+  const memberSinceDate = currentUser.created_at ? new Date(`${String(currentUser.created_at).slice(0, 10)}T00:00:00`) : null;
+  const memberSince = memberSinceDate && !Number.isNaN(memberSinceDate.getTime())
+    ? memberSinceDate.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }).toUpperCase()
+    : '—';
+  const handleLabel = currentUser.username ? `@${currentUser.username}` : currentUser.name;
+  if (byId('hubSubtitle')) byId('hubSubtitle').textContent = `${handleLabel} · ${String(tier.name).toUpperCase()} · MEMBER SINCE ${memberSince}`;
+  if (byId('hubBookingCount')) byId('hubBookingCount').textContent = String(currentBookings.filter((booking) => ['Confirmed', 'Checked-in'].includes(booking.status)).length);
+  if (byId('passModalName')) {
+    byId('passModalName').textContent = currentUser.name;
+    byId('passModalHandle').textContent = handleLabel;
+    byId('passModalTier').textContent = String(tier.name).toUpperCase();
+    byId('passModalId').textContent = currentUser.member_id;
+    byId('passModalPoints').textContent = Number(currentUser.loyalty_points).toLocaleString();
+    byId('passModalXp').textContent = tierPoints.toLocaleString();
+    byId('passModalSince').textContent = memberSince;
+    byId('passModalTarget').textContent = nextTier ? `${nextTier.min - tierPoints} XP to ${nextTier.name}` : 'MAX LEVEL';
+    byId('passModalProgress').style.width = `${progress}%`;
+    byId('passModalPerks').innerHTML = tier.perks.map((perk) => `<li>${escapeHtml(perk)}</li>`).join('');
+  }
   byId('memberStats').innerHTML = [
     { value: Number(currentUser.total_visits).toLocaleString(), label: 'Sessions completed' },
     { value: Number(currentUser.hours_played).toFixed(1), label: 'Hours played' },
@@ -256,6 +288,7 @@ function renderAccount() {
   renderLedger();
   renderBookings();
   loadMemberQr().catch((error) => showMessage(error.message, true));
+  window.qgExperience?.refresh?.();
 }
 
 function renderAchievements() {
@@ -278,23 +311,38 @@ function renderRewards() {
   const points = Number(currentUser.loyalty_points);
   byId('rewardList').innerHTML = membershipRewards.map((reward) => `
     <article class="reward-card">
-      <div><h4>${escapeHtml(reward.label)}</h4><p class="muted">${Number(reward.cost).toLocaleString()} points</p></div>
+      <div class="reward-info">
+        <h4>${escapeHtml(reward.label)}</h4>
+        <p class="muted">${Number(reward.cost).toLocaleString()} points</p>
+        <p class="reward-details">${escapeHtml(reward.details)}</p>
+        <p class="reward-hint">${reward.claimed
+          ? 'Already claimed. Each reward is available once per member.'
+          : points >= reward.cost
+            ? 'Ready to claim. Your voucher expires in 90 days.'
+          : `Earn ${(reward.cost - points).toLocaleString()} more points to unlock.`}</p>
+      </div>
       <button class="btn btn-outline btn-sm" type="button" data-reward="${escapeHtml(reward.id)}"
-        ${points < reward.cost ? 'disabled' : ''}>Redeem</button>
+        aria-label="Claim ${escapeHtml(reward.label)}"
+        ${reward.claimed || points < reward.cost ? 'disabled' : ''}>${reward.claimed ? 'Claimed' : 'Claim reward'}</button>
     </article>
   `).join('');
 }
 
 function renderVouchers() {
-  const open = currentVouchers.filter((voucher) => voucher.status === 'Open');
-  byId('voucherList').innerHTML = open.length
-    ? open.map((voucher) => `
+  byId('voucherList').innerHTML = currentVouchers.length
+    ? currentVouchers.map((voucher) => `
       <article class="ledger-row">
-        <div><strong>${escapeHtml(voucher.label)}</strong><span>${escapeHtml(voucher.created_at)}</span></div>
-        <span class="voucher-status">READY</span>
+        <div>
+          <strong>${escapeHtml(voucher.label)}</strong>
+          <span>Code ${escapeHtml(voucher.code || '—')} · ${Number(voucher.cost).toLocaleString()} points</span>
+          <p class="voucher-howto">${voucher.status === 'Open'
+            ? `Show this code to staff by ${escapeHtml(voucher.expires_at || 'its expiry date')}.`
+            : `${escapeHtml(voucher.status)}${voucher.used_at ? ` · ${escapeHtml(voucher.used_at)}` : ''}`}</p>
+        </div>
+        <span class="voucher-status voucher-${escapeHtml(String(voucher.status).toLowerCase())}">${escapeHtml(voucher.status)}</span>
       </article>
     `).join('')
-    : '<p class="empty-state">Your redeemed rewards will appear here.</p>';
+    : '<p class="empty-state">Claim a reward with your points and its voucher will appear here.</p>';
 }
 
 function renderMemberPromotions() {
@@ -314,8 +362,15 @@ function renderLedger() {
   byId('ledgerList').innerHTML = currentLedger.length
     ? currentLedger.slice(0, 10).map((entry) => `
       <article class="ledger-row">
-        <div><strong>${escapeHtml(entry.reason)}</strong><span>${escapeHtml(entry.created_at)}</span></div>
-        <strong class="${Number(entry.points) < 0 ? 'points-negative' : 'points-positive'}">${Number(entry.points) > 0 ? '+' : ''}${Number(entry.points)} XP</strong>
+        <div>
+          <strong>${escapeHtml(entry.reason)}</strong>
+          <span>${escapeHtml(entry.created_at)}${entry.actor_name ? ` · Staff: ${escapeHtml(entry.actor_name)}` : ''}</span>
+        </div>
+        <strong class="${Number(entry.points) < 0 ? 'points-negative' : 'points-positive'}">
+          ${Number(entry.xp_delta) ? `${Number(entry.xp_delta) > 0 ? '+' : ''}${Number(entry.xp_delta)} XP` : ''}
+          ${Number(entry.xp_delta) && Number(entry.points) ? ' · ' : ''}
+          ${Number(entry.points) ? `${Number(entry.points) > 0 ? '+' : ''}${Number(entry.points)} pts` : ''}
+        </strong>
       </article>
     `).join('')
     : '<p class="empty-state">Complete a session to start your progress.</p>';
@@ -329,8 +384,14 @@ async function loadMemberQr() {
   const blob = await response.blob();
   if (qrObjectUrl) URL.revokeObjectURL(qrObjectUrl);
   qrObjectUrl = URL.createObjectURL(blob);
-  byId('memberQr').src = qrObjectUrl;
-  byId('memberQr').hidden = false;
+  ['memberQr', 'passCardQr', 'drawerPassQr'].forEach((id) => {
+    const image = byId(id);
+    if (!image) return;
+    image.src = qrObjectUrl;
+    image.hidden = false;
+  });
+  const fallback = byId('passQrFallback');
+  if (fallback) fallback.hidden = true;
 }
 
 async function loadBookingTicketQr(booking) {
@@ -379,15 +440,17 @@ function renderBookings() {
       <div class="booking-side">
         <strong>₹${Number(booking.final_amount).toFixed(0)}</strong>
         <div class="booking-actions">
-          ${['Confirmed', 'Pending Approval', 'Checked-in'].includes(booking.status) ? `<button class="btn btn-outline btn-sm" type="button" data-ticket="${escapeHtml(booking.id)}">View ticket</button>` : ''}
-          ${['Confirmed', 'Pending Approval'].includes(booking.status) ? `<button class="btn btn-outline btn-sm" type="button" data-cancel="${escapeHtml(booking.id)}">Cancel</button>` : ''}
+          ${['Confirmed', 'Checked-in'].includes(booking.status) ? `<button class="btn btn-outline btn-sm" type="button" data-ticket="${escapeHtml(booking.id)}">View ticket</button>` : ''}
+          ${booking.status === 'Confirmed' ? `<button class="btn btn-outline btn-sm" type="button" data-cancel="${escapeHtml(booking.id)}">Cancel</button>` : ''}
         </div>
       </div>
     </article>
   `).join('');
 }
 
-async function redeemReward(id) {
+async function redeemReward(id, button) {
+  if (!button || button.disabled) return;
+  button.disabled = true;
   try {
     const result = await request('/rewards/redeem', {
       method: 'POST',
@@ -397,7 +460,108 @@ async function redeemReward(id) {
     showMessage(`${result.voucher.label} added to your vouchers.`);
   } catch (error) {
     showMessage(error.message, true);
+  } finally {
+    if (button.isConnected) button.disabled = false;
   }
+}
+
+function wireExperienceSlider() {
+  const slider = byId('experienceSlider');
+  if (!slider) return;
+  const headline = byId('experienceSlide');
+  const overline = byId('experienceSlideOverline');
+  const caption = byId('experienceSlideCaption');
+  const counter = byId('experienceCounter');
+  const controls = Array.from(slider.querySelectorAll('[data-experience-slide]'));
+  const previousButton = byId('experiencePrevious');
+  const nextButton = byId('experienceNext');
+  const autoplayButton = byId('experienceAutoplay');
+  const messages = [
+    { before: 'A room that’s ', highlight: 'yours', after: '.', overline: '01 — YOUR SESSION', caption: 'One setup, one group, one session at a time. No queue behind you, no strangers in your night.' },
+    { before: 'The ', highlight: 'details', after: ' matter.', overline: '02 — THE DETAILS', caption: 'Immersive sound, a big screen and a space designed to disappear around you.' },
+    { before: 'Come as you ', highlight: 'are', after: '.', overline: '03 — YOUR PEOPLE', caption: 'Bring your people, settle in, and let the night take its time.' },
+    { before: 'Stay for the ', highlight: 'afterglow', after: '.', overline: '04 — THE AFTERGLOW', caption: 'The café keeps pouring until midnight. The best part is what happens after the game.' }
+  ];
+  let activeIndex = 0;
+  let intervalId = 0;
+  let manuallyPaused = false;
+  const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  const showSlide = (index) => {
+    activeIndex = (index + messages.length) % messages.length;
+    const message = messages[activeIndex];
+    const accent = document.createElement('span');
+    accent.className = 'promise-highlight';
+    accent.textContent = message.highlight;
+    headline.classList.add('is-changing');
+    headline.replaceChildren(document.createTextNode(message.before), accent, document.createTextNode(message.after));
+    overline.textContent = message.overline;
+    caption.textContent = message.caption;
+    counter.textContent = `${String(activeIndex + 1).padStart(2, '0')} / ${String(messages.length).padStart(2, '0')}`;
+    controls.forEach((button, buttonIndex) => {
+      button.setAttribute('aria-pressed', String(buttonIndex === activeIndex));
+    });
+    window.requestAnimationFrame(() => headline.classList.remove('is-changing'));
+  };
+  const stopAutoplay = () => {
+    window.clearInterval(intervalId);
+    intervalId = 0;
+  };
+  const syncAutoplayButton = () => {
+    const motionDisabled = motionPreference.matches;
+    autoplayButton.disabled = motionDisabled;
+    autoplayButton.textContent = motionDisabled ? 'Motion off' : manuallyPaused ? 'Play' : 'Pause';
+    autoplayButton.setAttribute('aria-label', motionDisabled ? 'Message rotation is off because reduced motion is enabled' : manuallyPaused ? 'Play message rotation' : 'Pause message rotation');
+    autoplayButton.setAttribute('aria-pressed', String(manuallyPaused));
+  };
+  const startAutoplay = () => {
+    if (intervalId || manuallyPaused || document.hidden || motionPreference.matches) return;
+    intervalId = window.setInterval(() => showSlide(activeIndex + 1), 6000);
+  };
+
+  controls.forEach((button) => {
+    button.addEventListener('click', () => showSlide(Number(button.dataset.experienceSlide)));
+  });
+  previousButton.addEventListener('click', () => showSlide(activeIndex - 1));
+  nextButton.addEventListener('click', () => showSlide(activeIndex + 1));
+  autoplayButton.addEventListener('click', () => {
+    manuallyPaused = !manuallyPaused;
+    syncAutoplayButton();
+    if (manuallyPaused) stopAutoplay();
+    else startAutoplay();
+  });
+  syncAutoplayButton();
+  slider.addEventListener('mouseenter', stopAutoplay);
+  slider.addEventListener('mouseleave', startAutoplay);
+  slider.addEventListener('focusin', stopAutoplay);
+  slider.addEventListener('focusout', (event) => {
+    if (!slider.contains(event.relatedTarget)) startAutoplay();
+  });
+  motionPreference.addEventListener('change', (event) => {
+    syncAutoplayButton();
+    if (event.matches) stopAutoplay();
+    else startAutoplay();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopAutoplay();
+    else startAutoplay();
+  });
+  startAutoplay();
+}
+
+let activeHubTab = 'overview';
+
+function showHubTab(tab) {
+  if (!document.querySelector(`#accountSection [data-hub-panel="${tab}"]`)) return;
+  activeHubTab = tab;
+  document.querySelectorAll('#accountSection [data-hub-tab]').forEach((button) => {
+    const active = button.dataset.hubTab === tab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('#accountSection [data-hub-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.hubPanel !== tab;
+  });
 }
 
 function showAccount() {
@@ -406,6 +570,7 @@ function showAccount() {
   document.body.classList.remove('staff-mode');
   byId('staffSection').hidden = true;
   byId('accountSection').hidden = false;
+  showHubTab(activeHubTab);
   byId('accountSection').scrollIntoView({ behavior: 'smooth' });
   refreshAccount().catch((error) => showMessage(error.message, true));
 }
@@ -422,7 +587,7 @@ function showStaff() {
 function setDurationOptions() {
   const type = bookingType.value;
   const stepMinutes = type === 'vr' ? 20 : 60;
-  const maxMinutes = type === 'gta6' ? 540 : type === 'vr' ? 240 : 480;
+  const maxMinutes = type === 'vr' ? 240 : 480;
   const values = Array.from({ length: maxMinutes / stepMinutes }, (_, index) => (index + 1) * stepMinutes);
   durationSelect.innerHTML = values.map((minutes) => {
     const label = type === 'vr'
@@ -432,9 +597,7 @@ function setDurationOptions() {
   }).join('');
   playerCount.closest('label').hidden = type !== 'ps5';
   playerCount.value = '1';
-  byId('bookingHoursNote').textContent = type === 'gta6'
-    ? 'GTA VI event sessions run 10 AM–midnight, with a daily 1–3 PM break.'
-    : 'Regular PS5 and VR sessions run 4 PM–midnight.';
+  byId('bookingHoursNote').textContent = 'Regular PS5 and VR sessions run 4 PM–midnight.';
 }
 
 function setBookingStep(step) {
@@ -494,13 +657,13 @@ function openBooking(type = 'ps5', selection = null) {
   bookingType.value = type;
   setDurationOptions();
   const today = localDateString();
-  const bounds = type === 'gta6' ? gta6DateBounds() : { min: today, max: '' };
-  const maxDate = bounds.max || addDaysToLocalDate(180);
+  const bounds = { min: today, max: addDaysToLocalDate(180) };
+  const maxDate = bounds.max;
   const requestedDate = selection?.date;
   const dateIsValid = requestedDate && requestedDate >= bounds.min && requestedDate <= maxDate;
   const requestedDuration = Number(selection?.duration);
   const durationStep = type === 'vr' ? 20 : 60;
-  const maxDuration = type === 'gta6' ? 540 : type === 'vr' ? 240 : 480;
+  const maxDuration = type === 'vr' ? 240 : 480;
   if (requestedDuration >= durationStep && requestedDuration <= maxDuration && requestedDuration % durationStep === 0) {
     durationSelect.value = String(requestedDuration);
   }
@@ -512,7 +675,6 @@ function openBooking(type = 'ps5', selection = null) {
   bookingPromoCode.value = '';
   byId('promoCodeStatus').textContent = '';
   byId('promoCodeStatus').classList.remove('error', 'success');
-  byId('promoCodeEntry').hidden = type === 'gta6';
   byId('confirmBooking').disabled = true;
   slotGrid.replaceChildren();
   renderBookingSlotRange();
@@ -527,18 +689,15 @@ function getBookingDetails() {
   const durationMinutes = Number(durationSelect.value);
   const players = Number(playerCount.value);
   const hardware = type === 'vr' ? 'vr' : 'ps5';
-  const channel = type === 'gta6' ? 'gta6' : 'lounge';
-  const subtotal = type === 'gta6'
-    ? (durationMinutes / 60) * GTA6_RATE
-    : type === 'vr'
-      ? (durationMinutes / 20) * VR_RATE_PER_20_MINUTES
-      : (durationMinutes / 60) * PS5_RATES[players];
+  const subtotal = type === 'vr'
+    ? (durationMinutes / 20) * VR_RATE_PER_20_MINUTES
+    : (durationMinutes / 60) * PS5_RATES[players];
   const discountRate = { Rookie: 0, Gamer: 0.05, Elite: 0.1, 'Galaxy Legend': 0.15 }[currentUser?.membership_tier] || 0;
-  const tierDiscount = channel === 'gta6' ? 0 : Math.round(subtotal * discountRate);
+  const tierDiscount = Math.round(subtotal * discountRate);
   const promoDiscount = appliedPromo ? Math.min(subtotal - tierDiscount, Number(appliedPromo.promo_discount)) : 0;
   const discount = tierDiscount + promoDiscount;
   return {
-    type, hardware, channel, durationMinutes, players, subtotal, tierDiscount,
+    type, hardware, durationMinutes, players, subtotal, tierDiscount,
     promoDiscount, discount, price: subtotal - discount
   };
 }
@@ -550,8 +709,6 @@ function updateBookingPrice() {
     ? `${appliedPromo.code} saves ₹${details.promoDiscount}${details.tierDiscount ? ` · ₹${details.tierDiscount} member savings` : ''}.`
     : details.tierDiscount
       ? `Includes ₹${details.tierDiscount} member discount.`
-    : details.channel === 'gta6'
-      ? '₹250/hour · staff approval required · select a date from 19 November.'
       : 'Your tier discount is applied at checkout.';
 }
 
@@ -588,8 +745,7 @@ async function refreshSlots({ preserveError = false } = {}) {
   const params = new URLSearchParams({
     date,
     hardware: details.hardware,
-    duration_minutes: String(details.durationMinutes),
-    channel: details.channel
+    duration_minutes: String(details.durationMinutes)
   });
   let availability;
   try {
@@ -661,7 +817,6 @@ async function applyPromoCode() {
       body: JSON.stringify({
         promo_code: code,
         hardware_id: details.hardware,
-        channel: details.channel,
         duration_minutes: details.durationMinutes,
         player_count: details.players
       })
@@ -688,7 +843,6 @@ async function submitBooking(event) {
   const details = getBookingDetails();
   const body = {
     hardware_id: details.hardware,
-    channel: details.channel,
     booking_date: bookingDate.value,
     start_time: selectedTime,
     duration_minutes: details.durationMinutes,
@@ -720,12 +874,11 @@ async function submitBooking(event) {
 }
 
 function renderConfirmation(booking) {
-  const pending = booking.status === 'Pending Approval';
-  byId('confirmationTitle').textContent = pending ? 'Request sent for review' : 'Your session is reserved';
-  byId('confirmationModal').querySelector('.eyebrow').textContent = pending ? 'Awaiting staff approval' : 'Booking confirmed';
+  byId('confirmationTitle').textContent = 'Your session is reserved';
+  byId('confirmationModal').querySelector('.eyebrow').textContent = 'Booking confirmed';
   const status = byId('ticketStatus');
-  status.textContent = pending ? 'AWAITING APPROVAL' : booking.status.toUpperCase();
-  status.classList.toggle('pending', pending);
+  status.textContent = booking.status.toUpperCase();
+  status.classList.remove('pending');
   byId('ticketPlayerName').textContent = booking.customer_name || currentUser?.name || 'Player';
   byId('ticketSessionType').textContent = booking.session_type;
   byId('ticketReference').textContent = booking.booking_reference;
@@ -734,10 +887,8 @@ function renderConfirmation(booking) {
   byId('ticketDuration').textContent = bookingDurationLabel(booking);
   byId('ticketSetup').textContent = booking.hardware_name;
   byId('ticketAmount').textContent = `₹${Number(booking.final_amount).toLocaleString('en-IN')}`;
-  byId('ticketPaymentLabel').textContent = pending ? 'AMOUNT DUE IF APPROVED' : 'AMOUNT DUE AT THE LOUNGE';
-  byId('ticketNote').textContent = pending
-    ? 'This GTA VI request is awaiting staff approval. Payment is not collected until the booking is confirmed.'
-    : 'Show this QR pass or booking reference at check-in. Payment is due at the lounge; nothing has been charged online.';
+  byId('ticketPaymentLabel').textContent = 'AMOUNT DUE AT THE LOUNGE';
+  byId('ticketNote').textContent = 'Show this QR pass or booking reference at check-in. Payment is due at the lounge; nothing has been charged online.';
   byId('bookingTicketQr').hidden = true;
   byId('bookingTicketQrPlaceholder').textContent = 'Preparing your QR pass…';
   byId('bookingTicketQrPlaceholder').hidden = false;
@@ -777,7 +928,11 @@ async function loadStaffDesk() {
   `;
   renderStations(overview.stations);
   renderStaffVouchers(overview.vouchers);
-  renderGta6Approvals(overview.gta6_pending);
+  staffRewards = overview.rewards;
+  staffRewardStats = overview.loyalty.rewards;
+  renderLoyaltySummary(overview.loyalty);
+  renderAdminRewards();
+  renderLoyaltyActivity(overview.loyalty_activity);
   staffPromoCodes = overview.promo_codes;
   staffPromotions = overview.promotions;
   renderPromoCodes(staffPromoCodes);
@@ -796,11 +951,60 @@ async function loadStaffDesk() {
         <div class="booking-side">
           <strong>₹${Number(booking.final_amount).toFixed(0)}</strong>
           ${booking.status === 'Confirmed' ? `<button class="btn btn-primary btn-sm" type="button" data-status="${escapeHtml(booking.id)}" data-next="Checked-in">Check in</button>` : ''}
-          ${booking.status === 'Checked-in' ? `<button class="btn btn-outline btn-sm" type="button" data-status="${escapeHtml(booking.id)}" data-next="Completed">Complete</button>` : ''}
+          ${booking.status === 'Checked-in' ? `<button class="btn btn-outline btn-sm" type="button" data-status="${escapeHtml(booking.id)}" data-next="Completed">Complete &amp; record payment</button>` : ''}
         </div>
       </article>
     `).join('');
   }
+}
+
+function renderLoyaltySummary(summary) {
+  const repeatVisits = `${Number(summary.repeat_members_90d).toLocaleString()} / ${Number(summary.active_members_90d).toLocaleString()} (${Number(summary.repeat_rate_90d)}%)`;
+  byId('loyaltyMetrics').innerHTML = [
+    { value: Number(summary.members).toLocaleString(), label: 'Members' },
+    { value: Number(summary.points_outstanding).toLocaleString(), label: 'Unspent reward points' },
+    { value: Number(summary.lifetime_xp).toLocaleString(), label: 'Lifetime XP earned' },
+    { value: repeatVisits, label: 'Repeat members · last 90 days' },
+    { value: Number(summary.redemptions_30d).toLocaleString(), label: 'Claims · last 30 days' },
+    { value: Number(summary.points_spent_30d).toLocaleString(), label: 'Points spent · last 30 days' }
+  ].map((stat) => `
+    <article class="member-stat"><strong>${escapeHtml(stat.value)}</strong><span>${escapeHtml(stat.label)}</span></article>
+  `).join('');
+}
+
+function renderAdminRewards() {
+  const container = byId('rewardAdminList');
+  container.innerHTML = staffRewards.length
+    ? staffRewards.map((reward) => {
+      const stats = staffRewardStats.find((item) => item.id === reward.id) || {};
+      return `
+        <article class="marketing-item">
+          <div>
+            <strong>${escapeHtml(reward.label)} · ${Number(reward.cost).toLocaleString()} pts · ${reward.active ? 'Active' : 'Paused'}</strong>
+            <span>${escapeHtml(reward.details)}</span>
+            <span>${Number(stats.claims || 0)} claims · ${Number(stats.used || 0)} used · ${Number(stats.expired || 0)} expired · ${Number(stats.points_spent || 0).toLocaleString()} points spent${reward.updated_by_name ? ` · Last edited by ${escapeHtml(reward.updated_by_name)}` : ''}</span>
+          </div>
+          <div class="marketing-item-actions">
+            <button class="btn btn-outline btn-sm" type="button" data-edit-reward="${escapeHtml(reward.id)}">Edit</button>
+          </div>
+        </article>
+      `;
+    }).join('')
+    : '<p class="empty-state">No rewards in the catalogue.</p>';
+}
+
+function renderLoyaltyActivity(entries) {
+  byId('loyaltyActivity').innerHTML = entries.length
+    ? entries.map((entry) => `
+      <article class="ledger-row">
+        <div>
+          <strong>${escapeHtml(entry.member_name)} · ${escapeHtml(entry.member_id)}</strong>
+          <span>${escapeHtml(entry.reason)} · ${escapeHtml(entry.created_at)} · ${escapeHtml(entry.staff_name || 'Staff account unavailable')}</span>
+        </div>
+        <strong class="points-positive">+${Number(entry.xp_delta)} XP · +${Number(entry.points)} pts</strong>
+      </article>
+    `).join('')
+    : '<p class="empty-state">No manual point adjustments yet.</p>';
 }
 
 function renderStations(stations) {
@@ -818,36 +1022,19 @@ function renderStations(stations) {
   `).join('');
 }
 
-function renderGta6Approvals(bookings) {
-  const container = byId('gta6ApprovalList');
-  container.innerHTML = bookings.length
-    ? bookings.map((booking) => `
-      <article class="booking-item">
-        <div>
-          <p class="card-kicker">${escapeHtml(booking.booking_reference)} · Pending approval</p>
-          <h3>${escapeHtml(booking.customer_name)} · ${escapeHtml(booking.member_id)}</h3>
-          <p class="muted">${escapeHtml(booking.customer_phone)} · ${escapeHtml(booking.email)}</p>
-          <p class="muted">${escapeHtml(booking.booking_date)} at ${escapeHtml(booking.start_time)} · ${bookingDurationLabel(booking)} · ${escapeHtml(booking.session_type)}</p>
-        </div>
-        <div class="booking-side">
-          <strong>₹${Number(booking.final_amount).toFixed(0)}</strong>
-          <button class="btn btn-primary btn-sm" type="button" data-gta6-approval="${escapeHtml(booking.id)}" data-decision="approve">Approve</button>
-          <button class="btn btn-outline btn-sm" type="button" data-gta6-approval="${escapeHtml(booking.id)}" data-decision="reject">Decline</button>
-        </div>
-      </article>
-    `).join('')
-    : '<p class="empty-state">No GTA VI requests are awaiting review.</p>';
-}
-
 function renderStaffVouchers(vouchers) {
   byId('staffVoucherList').innerHTML = vouchers.length
     ? vouchers.map((voucher) => `
       <article class="ledger-row">
-        <div><strong>${escapeHtml(voucher.label)}</strong><span>${escapeHtml(voucher.member_name)} · ${escapeHtml(voucher.member_id)}</span></div>
-        <button class="btn btn-outline btn-sm" type="button" data-voucher="${escapeHtml(voucher.id)}">Mark used</button>
+        <div>
+          <strong>${escapeHtml(voucher.label)} · ${escapeHtml(voucher.status)}</strong>
+          <span>${escapeHtml(voucher.member_name)} · ${escapeHtml(voucher.member_id)} · ${escapeHtml(voucher.code || 'No code')}</span>
+          <span>${Number(voucher.cost).toLocaleString()} points · expires ${escapeHtml(voucher.expires_at || 'not set')}${voucher.used_by_name ? ` · used by ${escapeHtml(voucher.used_by_name)}` : ''}</span>
+        </div>
+        ${voucher.status === 'Open' ? `<button class="btn btn-outline btn-sm" type="button" data-voucher="${escapeHtml(voucher.id)}">Mark used</button>` : ''}
       </article>
     `).join('')
-    : '<p class="empty-state">No open vouchers.</p>';
+    : '<p class="empty-state">No member vouchers yet.</p>';
 }
 
 function renderPromoCodes(promoCodes) {
@@ -885,6 +1072,58 @@ function renderStaffPromotions(promotions) {
       </article>
     `).join('')
     : '<p class="empty-state">No member promotions created yet.</p>';
+}
+
+function resetRewardForm() {
+  const form = byId('rewardForm');
+  form.reset();
+  byId('rewardId').value = '';
+  byId('rewardSave').textContent = 'Create reward';
+  byId('rewardError').hidden = true;
+  form.querySelector('[data-reset-reward]').hidden = true;
+}
+
+function editReward(id) {
+  const reward = staffRewards.find((item) => item.id === id);
+  if (!reward) return showMessage('That reward is no longer available.', true);
+  const form = byId('rewardForm');
+  form.elements.id.value = reward.id;
+  form.elements.label.value = reward.label;
+  form.elements.cost.value = reward.cost;
+  form.elements.details.value = reward.details;
+  form.elements.active.checked = Boolean(reward.active);
+  byId('rewardSave').textContent = 'Save reward';
+  byId('rewardError').hidden = true;
+  form.querySelector('[data-reset-reward]').hidden = false;
+  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function saveRewardForm(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const errorNode = byId('rewardError');
+  errorNode.hidden = true;
+  const id = form.elements.id.value;
+  const data = Object.fromEntries(new FormData(form));
+  data.cost = Number(data.cost);
+  data.active = form.elements.active.checked;
+  try {
+    await request(id ? `/admin/rewards/${encodeURIComponent(id)}` : '/admin/rewards', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  } catch (error) {
+    errorNode.textContent = error.message;
+    errorNode.hidden = false;
+    return;
+  }
+  resetRewardForm();
+  try {
+    await loadStaffDesk();
+    showMessage(id ? 'Reward updated.' : 'Reward created.');
+  } catch (error) {
+    showMessage(`Reward saved, but the desk could not refresh: ${error.message}`, true);
+  }
 }
 
 async function updateBookingStatus(id, status) {
@@ -1075,7 +1314,7 @@ async function awardBonus(event) {
       body: JSON.stringify({ points: Number(data.points), reason: data.reason })
     });
     form.reset();
-    showMessage('Points bonus awarded.');
+    showMessage('XP and reward points awarded.');
   } catch (error) {
     errorNode.textContent = error.message;
     errorNode.hidden = false;
@@ -1150,8 +1389,8 @@ async function searchMember(rawQuery) {
       <h4>${escapeHtml(member.name)} · ${escapeHtml(member.member_id)}</h4>
       <p>Phone: ${escapeHtml(member.phone || 'No phone on file')}</p>
       <p>Email: ${escapeHtml(member.email)}</p>
-      <p>${escapeHtml(member.membership_tier)} · ${Number(member.loyalty_points).toLocaleString()} points · ${Number(member.total_visits)} visits</p>
-      <p>${Number(member.hours_played).toFixed(1)} hours played · ₹${Number(member.lifetime_spending).toLocaleString()} lifetime spend</p>
+      <p>${escapeHtml(member.membership_tier)} · ${Number(member.tier_points).toLocaleString()} lifetime XP · ${Number(member.loyalty_points).toLocaleString()} spendable points</p>
+      <p>${Number(member.total_visits)} completed bookings · ${Number(member.hours_played).toFixed(1)} hours · ₹${Number(member.lifetime_spending).toLocaleString()} lifetime spend</p>
       ${reservation ? `<div class="scan-booking-match"><strong>${escapeHtml(reservation.booking_reference)} · ${escapeHtml(reservation.status)}</strong><span>${escapeHtml(formatBookingDate(reservation.booking_date))} · ${escapeHtml(formatBookingTimeRange(reservation))}</span><span>${escapeHtml(reservation.hardware_name)} · ${escapeHtml(reservation.session_type)}</span></div>` : ''}
     `;
     resultNode.hidden = false;
@@ -1185,26 +1424,6 @@ async function downloadXlsx() {
   } catch (error) {
     errorNode.textContent = error.message;
     errorNode.hidden = false;
-  }
-}
-
-async function reviewGta6Booking(id, decision) {
-  const action = decision === 'approve' ? 'approve' : 'decline';
-  if (!window.confirm(`Are you sure you want to ${action} this GTA VI pre-booking?`)) return;
-  try {
-    const result = await request(`/admin/gta6/${encodeURIComponent(id)}/approval`, {
-      method: 'POST',
-      body: JSON.stringify({ decision })
-    });
-    showMessage(`GTA VI request ${result.booking.status.toLowerCase()}.`);
-  } catch (error) {
-    showMessage(error.message, true);
-    return;
-  }
-  try {
-    await loadStaffDesk();
-  } catch (error) {
-    showMessage(`GTA VI request updated, but the desk could not refresh: ${error.message}`, true);
   }
 }
 
@@ -1260,6 +1479,7 @@ function wireForms() {
   byId('bonusForm').addEventListener('submit', awardBonus);
   byId('walkinForm').addEventListener('submit', createWalkinMember);
   byId('promoCodeForm').addEventListener('submit', savePromoCode);
+  byId('rewardForm').addEventListener('submit', saveRewardForm);
   byId('promotionForm').addEventListener('submit', savePromotion);
   byId('memberLookupForm').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1271,6 +1491,47 @@ function wireControls() {
   document.addEventListener('click', async (event) => {
     const closeButton = event.target.closest('[data-close]');
     if (closeButton) return closeModal(closeButton.dataset.close);
+
+    const passTrigger = event.target.closest('[data-open-pass]');
+    if (passTrigger) {
+      event.preventDefault();
+      if (!currentUser) return showAuth();
+      window.qgExperience?.closeDrawer?.();
+      openModal('passModal');
+      return;
+    }
+
+    const passBookButton = event.target.closest('[data-pass-book]');
+    if (passBookButton) {
+      closeModal('passModal');
+      return openBooking(passBookButton.dataset.passBook || 'ps5');
+    }
+
+    const hubLink = event.target.closest('[data-hub-open]');
+    if (hubLink) {
+      if (!currentUser) return showAuth();
+      const tab = hubLink.dataset.hubOpen;
+      if (byId('passModal') && !byId('passModal').hidden) closeModal('passModal');
+      window.qgExperience?.closeDrawer?.();
+      showAccount();
+      showHubTab(tab);
+      return;
+    }
+
+    const hubTabButton = event.target.closest('[data-hub-tab]');
+    if (hubTabButton) return showHubTab(hubTabButton.dataset.hubTab);
+
+    const passwordToggle = event.target.closest('[data-password-toggle]');
+    if (passwordToggle) {
+      const input = byId(passwordToggle.dataset.passwordToggle);
+      if (!input) return;
+      const visible = input.type === 'password';
+      input.type = visible ? 'text' : 'password';
+      passwordToggle.setAttribute('aria-pressed', String(visible));
+      passwordToggle.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+      input.focus();
+      return;
+    }
 
     const bookingButton = event.target.closest('[data-book]');
     if (bookingButton) return openBooking(bookingButton.dataset.book);
@@ -1294,6 +1555,9 @@ function wireControls() {
     const editPromoCodeButton = event.target.closest('[data-edit-promo-code]');
     if (editPromoCodeButton) return editPromoCode(editPromoCodeButton.dataset.editPromoCode);
 
+    const editRewardButton = event.target.closest('[data-edit-reward]');
+    if (editRewardButton) return editReward(editRewardButton.dataset.editReward);
+
     const deletePromoCodeButton = event.target.closest('[data-delete-promo-code]');
     if (deletePromoCodeButton) return deletePromoCode(deletePromoCodeButton.dataset.deletePromoCode);
 
@@ -1305,6 +1569,7 @@ function wireControls() {
 
     if (event.target.closest('[data-reset-promo-code]')) return resetPromoCodeForm();
     if (event.target.closest('[data-reset-promotion]')) return resetPromotionForm();
+    if (event.target.closest('[data-reset-reward]')) return resetRewardForm();
 
     const cancelButton = event.target.closest('[data-cancel]');
     if (cancelButton) return cancelBooking(cancelButton.dataset.cancel);
@@ -1323,13 +1588,11 @@ function wireControls() {
     if (stationButton) return updateStationStatus(stationButton.dataset.station, stationButton.dataset.state);
 
     const rewardButton = event.target.closest('[data-reward]');
-    if (rewardButton) return redeemReward(rewardButton.dataset.reward);
+    if (rewardButton) return redeemReward(rewardButton.dataset.reward, rewardButton);
 
     const voucherButton = event.target.closest('[data-voucher]');
     if (voucherButton) return useVoucher(voucherButton.dataset.voucher);
 
-    const approvalButton = event.target.closest('[data-gta6-approval]');
-    if (approvalButton) return reviewGta6Booking(approvalButton.dataset.gta6Approval, approvalButton.dataset.decision);
   });
 
   byId('authButton').addEventListener('click', async () => {
@@ -1347,10 +1610,9 @@ function wireControls() {
   bookingType.addEventListener('change', () => {
     selectedTime = '';
     const today = localDateString();
-    const bounds = bookingType.value === 'gta6' ? gta6DateBounds() : { min: today, max: '' };
-    bookingDate.value = bounds.min;
-    bookingDate.min = bounds.min;
-    bookingDate.max = bounds.max || addDaysToLocalDate(180);
+    bookingDate.value = today;
+    bookingDate.min = today;
+    bookingDate.max = addDaysToLocalDate(180);
     setDurationOptions();
     setBookingStep('date');
     resetPromoApplication();
@@ -1405,21 +1667,12 @@ function wireControls() {
 async function initialize() {
   wireControls();
   wireForms();
+  wireExperienceSlider();
   bookingDate.min = localDateString();
   bookingDate.max = '';
   byId('staffDate').value = localDateString();
   setDurationOptions();
   bookingDate.max = addDaysToLocalDate(180);
-
-  const query = new URLSearchParams(window.location.search);
-  if (query.get('book') === 'gta6') {
-    pendingBooking = 'gta6';
-    pendingBookingSelection = {
-      date: query.get('date'),
-      time: query.get('time'),
-      duration: query.get('duration')
-    };
-  }
 
   if (token) {
     try {

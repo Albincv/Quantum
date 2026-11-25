@@ -3,165 +3,752 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Book a PlayStation 5 or VR session at Quantum Galaxy. Choose a time and reserve online.">
-  <meta name="theme-color" content="#08070e">
-  <title>Quantum Galaxy | Gaming Lounge</title>
-  <link rel="stylesheet" href="/styles.css">
+  <meta name="description" content="Quantum Galaxy is a private gaming lounge in Changanassery. Every booking reserves the PS5 suite or a VR session for your group alone. Open 4 PM till midnight.">
+  <meta name="theme-color" content="#0a0512">
+  <meta name="color-scheme" content="dark">
+  <title>Quantum Galaxy — Private Gaming Lounge, Changanassery</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800;900&family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/editorial.css">
+  <script>document.documentElement.classList.add('js');</script>
 </head>
-<body class="logo-temporarily-hidden">
-  <header class="site-header">
-    <div class="container header-inner">
+<body>
+  <span id="scrollProgress" class="scroll-progress" aria-hidden="true"></span>
+
+  <header class="site-header qg-header">
+    <div class="wrap header-inner">
       <a class="brand" href="/" aria-label="Quantum Galaxy home">
-        <img src="/assets/brand-logo.jpe" alt="" class="brand-image">
-        <span>QUANTUM GALAXY</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <circle cx="16" cy="16" r="6.4" stroke="currentColor" stroke-width="1.7"/>
+            <ellipse cx="16" cy="16" rx="14" ry="6.6" transform="rotate(-28 16 16)" stroke="currentColor" stroke-width="1.4" opacity=".65"/>
+            <circle cx="27" cy="9.4" r="2" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-type">Quantum Galaxy</span>
       </a>
-      <nav class="site-nav" aria-label="Main navigation">
-        <a href="#pricing">Pricing</a>
-        <button id="accountNav" class="nav-button" type="button" hidden>Player hub</button>
-        <button id="staffNav" class="nav-button" type="button" hidden>Staff desk</button>
+
+      <nav id="siteNav" class="site-nav" aria-label="Main navigation">
+        <a href="#rooms">Rooms</a>
+        <a href="#library">Games</a>
+        <a href="#journey">Pass</a>
+        <a href="#pricing">Rates</a>
+        <a href="#visit">Visit</a>
       </nav>
+
       <div class="header-actions">
+        <span class="header-hours"><i aria-hidden="true"></i>Open 4 PM — 12 AM</span>
         <span id="headerUser" class="header-user" hidden></span>
-        <button id="authButton" class="btn btn-outline btn-sm" type="button">Sign in</button>
-        <button class="btn btn-primary btn-sm" type="button" data-book="ps5">Book a session</button>
+        <button id="authButton" class="btn btn-ghost btn-sm" type="button">Sign in</button>
+        <button class="btn btn-primary btn-sm header-book" type="button" data-book="ps5">Reserve</button>
+        <button id="memberMenuButton" class="avatar-trigger" type="button" aria-label="Open your player menu" aria-haspopup="dialog" aria-expanded="false" hidden>
+          <img id="headerAvatar" src="/assets/avatars/nova.jpg" alt="">
+          <span class="avatar-trigger-dot" aria-hidden="true"></span>
+        </button>
       </div>
+
+      <button id="navToggle" class="nav-toggle" type="button" aria-label="Open menu" aria-controls="siteNav" aria-expanded="false">
+        <span aria-hidden="true"></span><span aria-hidden="true"></span>
+      </button>
     </div>
   </header>
 
   <main>
-    <section class="real-hero">
-      <div class="container real-hero-grid">
-        <div>
-          <p class="eyebrow"><span class="pulse-dot"></span> A focused gaming lounge experience</p>
-          <h1>Good games.<br><span class="hero-accent">One setup at a time.</span></h1>
-          <p class="hero-copy">Reserve the PlayStation 5 or VR setup for a time that works for you. Regular sessions run 4 PM–midnight; GTA VI event hours are separate.</p>
-          <div class="hero-actions">
-            <button class="btn btn-primary btn-lg" type="button" data-book="ps5">Book PS5</button>
-            <button class="btn btn-secondary btn-lg" type="button" data-book="vr">Book VR</button>
-          </div>
-          <p class="capacity-note">One PS5 setup and one VR setup. Each can host one booking at a time.</p>
-          <p class="capacity-note">Gaming café hours: 3:30 PM–midnight. Regular PS5 and VR bookings start at 4 PM.</p>
-        </div>
-        <div class="hero-logo-wrap">
-          <img src="/assets/brand-logo.jpe" alt="Quantum Galaxy logo" class="hero-logo">
-        </div>
-      </div>
-    </section>
+    <section class="arrival" id="top" aria-labelledby="arrivalTitle">
+      <div class="arrival-pin">
+        <div class="arrival-stage" data-arrival>
+          <div class="arrival-scene" aria-hidden="true">
+            <div class="scene-layer">
+            <svg viewBox="0 0 1440 810" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <radialGradient id="arrivalGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0" stop-color="#e0aaff" stop-opacity=".5" />
+                  <stop offset=".4" stop-color="#9d4edd" stop-opacity=".24" />
+                  <stop offset="1" stop-color="#3c096c" stop-opacity="0" />
+                </radialGradient>
+                <linearGradient id="arrivalSpill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#c77dff" stop-opacity=".32" />
+                  <stop offset=".55" stop-color="#9d4edd" stop-opacity=".12" />
+                  <stop offset="1" stop-color="#7b2cbf" stop-opacity="0" />
+                </linearGradient>
+                <clipPath id="arrivalFloor"><polygon points="0,810 840,555 1080,555 1440,810" /></clipPath>
+                <clipPath id="arrivalWall"><polygon points="0,0 840,300 840,555 0,810" /></clipPath>
+              </defs>
 
-    <section class="real-section" id="pricing">
-      <div class="container">
-        <div class="section-heading">
-          <p class="eyebrow">Straightforward rates</p>
-          <h2>Choose your session</h2>
-          <p class="muted">Rates shown are before member-tier savings. Earn XP as you play; higher tiers unlock discounts.</p>
-        </div>
-        <div class="real-card-grid">
-          <article class="real-card">
-            <p class="card-kicker">PlayStation 5 · hourly</p>
-            <h3>One screen, your group</h3>
-            <p class="muted">The hourly rate is based on the number of players in your group.</p>
-            <ul class="rate-list">
-              <li><span>1 player</span><strong>₹200 / hour</strong></li>
-              <li><span>2 players</span><strong>₹300 / hour</strong></li>
-              <li><span>3 players</span><strong>₹360 / hour</strong></li>
-              <li><span>4 players</span><strong>₹400 / hour</strong></li>
-            </ul>
-            <button class="btn btn-primary" type="button" data-book="ps5">Reserve PS5</button>
-          </article>
-          <article class="real-card">
-            <p class="card-kicker">Virtual Reality</p>
-            <h3>VR session</h3>
-            <p class="muted">Book in 20-minute blocks. The single VR setup is reserved for your session.</p>
-            <div class="large-rate">₹100 <span>/ 20 minutes</span></div>
-            <button class="btn btn-secondary" type="button" data-book="vr">Reserve VR</button>
-          </article>
-        </div>
-      </div>
-    </section>
+              <rect width="1440" height="810" fill="#08040e" />
 
-    <section class="gta-section" id="gta6">
-      <div class="container gta-card">
-        <div>
-          <p class="eyebrow">GTA VI pre-booking · from 19 November 2026</p>
-          <h2>GTA VI</h2>
-          <p class="muted">GTA VI release bookings start 19 November at ₹250 per hour, from 10 AM to midnight. The daily 1–3 PM break and launch-day booked times still apply.</p>
-        </div>
-        <div class="hero-actions">
-          <a class="btn btn-secondary btn-lg" href="/gta6">Open booking calendar</a>
-          <button class="btn btn-primary btn-lg" type="button" data-book="gta6">Request a slot</button>
-        </div>
-      </div>
-    </section>
+              <polygon points="840,300 1080,300 1080,555 840,555" fill="#0f0720" />
+              <polygon points="0,0 1440,0 1080,300 840,300" fill="#05020a" />
+              <polygon points="898,0 934,0 968,300 940,300" fill="#150b26" />
+              <polyline points="914,0 954,300" fill="none" stroke="#9d4edd" stroke-opacity=".3" stroke-width="1.2" />
 
-    <section id="accountSection" class="real-section" hidden>
-      <div class="container">
-        <div class="section-heading">
-          <p class="eyebrow">Your player profile</p>
-          <h2>Player hub</h2>
-        </div>
-        <div class="member-hub-grid">
-          <article class="member-pass">
-            <div class="member-pass-top">
-              <span class="pass-brand">QUANTUM GALAXY</span>
-              <span id="memberTierBadge" class="tier-badge">ROOKIE</span>
+              <polygon points="0,0 250,89 250,734 0,810" fill="#0c0617" />
+              <polygon points="250,89 410,146 410,686 250,734" fill="#130b23" />
+              <polygon points="410,146 550,196 550,643 410,686" fill="#0b0515" />
+              <polygon points="550,196 660,236 660,610 550,643" fill="#0e0819" />
+              <polygon points="660,236 760,271 760,579 660,610" fill="#0a0413" />
+              <polygon points="760,271 840,300 840,555 760,579" fill="#0d0718" />
+
+              <g clip-path="url(#arrivalWall)" stroke="#c77dff" stroke-opacity=".14" stroke-width="1" fill="none">
+                <line x1="250" y1="89" x2="250" y2="734" />
+                <line x1="410" y1="146" x2="410" y2="686" />
+                <line x1="550" y1="196" x2="550" y2="643" />
+                <line x1="660" y1="236" x2="660" y2="610" />
+                <line x1="760" y1="271" x2="760" y2="579" />
+              </g>
+              <polyline points="250,89 410,146" fill="none" stroke="#c77dff" stroke-opacity=".26" />
+              <polyline points="250,89 250,734" fill="none" stroke="#c77dff" stroke-opacity=".34" />
+
+              <polygon points="1440,0 1320,100 1320,725 1440,810" fill="#0a0413" />
+              <polygon points="1320,100 1200,200 1200,640 1320,725" fill="#0c0618" />
+              <polygon points="1200,200 1080,300 1080,555 1200,640" fill="#0e0819" />
+              <g stroke="#c77dff" stroke-opacity=".12" fill="none">
+                <line x1="1320" y1="100" x2="1320" y2="725" />
+                <line x1="1200" y1="200" x2="1200" y2="640" />
+              </g>
+
+              <polygon points="0,810 840,555 1080,555 1440,810" fill="#090412" />
+              <g clip-path="url(#arrivalFloor)" stroke="#c77dff" stroke-opacity=".1" stroke-width="1" fill="none">
+                <line x1="960" y1="425" x2="0" y2="810" />
+                <line x1="960" y1="425" x2="120" y2="810" />
+                <line x1="960" y1="425" x2="240" y2="810" />
+                <line x1="960" y1="425" x2="360" y2="810" />
+                <line x1="960" y1="425" x2="480" y2="810" />
+                <line x1="960" y1="425" x2="600" y2="810" />
+                <line x1="960" y1="425" x2="720" y2="810" />
+                <line x1="960" y1="425" x2="840" y2="810" />
+                <line x1="960" y1="425" x2="1080" y2="810" />
+                <line x1="960" y1="425" x2="1200" y2="810" />
+                <line x1="960" y1="425" x2="1320" y2="810" />
+                <line x1="960" y1="425" x2="1440" y2="810" />
+                <line x1="621" y1="600" x2="1054" y2="600" />
+                <line x1="474" y1="650" x2="1146" y2="650" />
+                <line x1="326" y1="700" x2="1238" y2="700" />
+                <line x1="148" y1="760" x2="1348" y2="760" />
+              </g>
+
+              <ellipse cx="960" cy="432" rx="158" ry="168" fill="url(#arrivalGlow)" />
+              <polygon points="900,555 1020,555 1124,810 796,810" fill="url(#arrivalSpill)" />
+              <rect x="900" y="330" width="120" height="225" fill="#2b1147" />
+              <rect x="904" y="334" width="112" height="217" fill="#1d0c31" />
+              <rect x="916" y="392" width="88" height="30" fill="#e0aaff" opacity=".28" />
+              <rect x="908" y="470" width="104" height="34" fill="#090310" />
+              <rect x="908" y="512" width="104" height="4" fill="#c77dff" opacity=".3" />
+              <rect x="900" y="330" width="120" height="225" fill="none" stroke="#c77dff" stroke-opacity=".55" />
+              <line x1="900" y1="330" x2="900" y2="555" stroke="#e0aaff" stroke-opacity=".55" stroke-width="2" />
+              <line x1="1020" y1="330" x2="1020" y2="555" stroke="#c77dff" stroke-opacity=".25" />
+
+              <text x="1046" y="316" fill="#c77dff" fill-opacity=".44" font-size="14" letter-spacing="3">ROOMS 01 · 02</text>
+              <line x1="1038" y1="322" x2="1024" y2="334" stroke="#c77dff" stroke-opacity=".3" />
+              <line x1="1128" y1="214" x2="1128" y2="520" stroke="#c77dff" stroke-opacity=".18" />
+              <line x1="1121" y1="214" x2="1135" y2="214" stroke="#c77dff" stroke-opacity=".3" />
+              <line x1="1121" y1="520" x2="1135" y2="520" stroke="#c77dff" stroke-opacity=".3" />
+              <text x="1146" y="372" fill="#c77dff" fill-opacity=".34" font-size="13" letter-spacing="2">3.6 M</text>
+            </svg>
             </div>
-            <div class="member-pass-main">
-              <div>
-                <p class="pass-label">PLAYER</p>
-                <h3 id="memberName"></h3>
-                <p class="pass-label">MEMBER ID</p>
-                <p id="memberId" class="member-id-value"></p>
+          </div>
+
+          <div class="arrival-shade" aria-hidden="true"></div>
+
+          <div class="arrival-inner wrap">
+            <p class="arrival-kicker"><span class="arrival-dot" aria-hidden="true"></span>Private gaming lounge · Changanassery, Kerala</p>
+            <div class="arrival-copy">
+              <h1 id="arrivalTitle">
+                <span class="l"><i>The room is</i></span>
+                <span class="l"><i><em>yours.</em></i></span>
+              </h1>
+              <p class="arrival-lede">One private room, and a VR bay. Book a slot and the space comes off the floor for your people alone — 4 PM until midnight.</p>
+              <div class="arrival-actions">
+                <button class="btn btn-primary btn-lg" type="button" data-book="ps5">Reserve a room <span class="arw" aria-hidden="true">↗</span></button>
+                <a class="btn btn-ghost btn-lg" href="#rooms">See the rooms</a>
               </div>
-              <img id="memberQr" class="member-qr" alt="Membership QR code" hidden>
+              <dl class="arrival-rooms">
+                <div><dt>PS5 suite</dt><dd>₹200<small>/ hour</small></dd></div>
+                <div><dt>VR bay · 20 min</dt><dd>₹100<small>/ 20 min</small></dd></div>
+              </dl>
             </div>
-            <div class="pass-points">
-              <span>LOYALTY POINTS</span>
-              <strong id="memberPoints">0</strong>
-            </div>
+          </div>
+
+          <div class="arrival-fg" aria-hidden="true">
+            <svg class="arrival-mounds" viewBox="0 0 1440 320" preserveAspectRatio="none">
+              <path class="mound mound-l" d="M0 320 L0 64 C 150 70 268 120 392 186 C 500 244 610 300 720 320 Z" />
+              <path class="mound mound-r" d="M1440 320 L1440 64 C 1290 70 1172 120 1048 186 C 940 244 830 300 720 320 Z" />
+              <path class="mound-rim" d="M0 64 C 150 70 268 120 392 186 C 500 244 610 300 720 320" />
+              <path class="mound-rim" d="M1440 64 C 1290 70 1172 120 1048 186 C 940 244 830 300 720 320" />
+            </svg>
+          </div>
+
+          <div class="arrival-finale" aria-hidden="true">
+            <p>Doors close.<br><em>The room is yours.</em></p>
+          </div>
+
+          <p class="arrival-hint" aria-hidden="true"><span>Scroll</span><i></i></p>
+        </div>
+      </div>
+    </section>
+
+    <div class="ticker" aria-hidden="true">
+      <div class="ticker-track">
+        <span>PS5 suite</span><i></i><span>VR bay</span><i></i><span>4 PM — midnight</span><i></i><span>Nadakkapadam, Changanassery</span><i></i><span>One group at a time</span><i></i>
+        <span>PS5 suite</span><i></i><span>VR bay</span><i></i><span>4 PM — midnight</span><i></i><span>Nadakkapadam, Changanassery</span><i></i><span>One group at a time</span><i></i>
+      </div>
+    </div>
+
+    <section class="block idea" id="how">
+      <div class="wrap">
+        <header class="sec-head" data-reveal>
+          <p class="sec-kicker"><span>01</span>The arrangement</p>
+          <div class="sec-title-row">
+            <h2>One room.<br><em>All yours.</em></h2>
+            <p class="sec-lede">No rows of consoles. No seats sold next to strangers. A booking takes the room off the floor — the room, the screen and the four seats are the only thing we sell.</p>
+          </div>
+        </header>
+
+        <div class="steps">
+          <article class="step" data-reveal>
+            <span class="step-no">01</span>
+            <h3>Pick a night</h3>
+            <p>Slots run from four in the afternoon to midnight, up to 180 days ahead. Choose the PS5 suite or a VR session.</p>
           </article>
-          <article class="progress-card">
-            <p class="card-kicker">LEVEL PROGRESS</p>
-            <div class="progress-title">
-              <h3 id="progressTier">Rookie</h3>
-              <span id="progressTarget"></span>
-            </div>
-            <div class="progress-track" role="progressbar" aria-label="Progress to next membership tier" aria-valuemin="0" aria-valuemax="100">
-              <span id="tierProgress"></span>
-            </div>
-            <p id="progressCopy" class="muted"></p>
-            <ul id="tierPerks" class="tier-perks"></ul>
-            <div id="achievementList" class="achievement-list"></div>
+          <article class="step" data-reveal style="--delay:.07s">
+            <span class="step-no">02</span>
+            <h3>Take the room</h3>
+            <p>Four seats and one large screen in the room, or a headset and a cleared square of floor in the VR bay. Nobody else is booked in.</p>
+          </article>
+          <article class="step" data-reveal style="--delay:.14s">
+            <span class="step-no">03</span>
+            <h3>Settle at the desk</h3>
+            <p>Rates are by the room, not the head. Nothing is charged online — pay when your session ends.</p>
           </article>
         </div>
-        <div id="memberStats" class="member-stats"></div>
-        <section class="hub-panel member-promo-panel">
-          <div class="panel-heading">
-            <div><p class="card-kicker">FROM THE LOUNGE</p><h3>On the radar</h3></div>
+
+        <ul class="spec-bar" data-reveal>
+          <li><span>Hours</span><strong>4 PM — midnight</strong></li>
+          <li><span>The room</span><strong>One, your group only</strong></li>
+          <li><span>Booking window</span><strong>Up to 180 days</strong></li>
+          <li><span>Settlement</span><strong>At the desk</strong></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="block rooms" id="rooms">
+      <div class="wrap">
+        <header class="sec-head" data-reveal>
+          <p class="sec-kicker"><span>02</span>The rooms</p>
+          <div class="sec-title-row">
+            <h2>Pick a room.<br><em>It closes behind you.</em></h2>
+            <p class="sec-lede">The room is drawn to scale below, with four seats and a 120-inch screen. Beside it, the VR bay: one headset and an empty square of floor. Neither is shared with anyone else.</p>
           </div>
-          <div id="memberPromotions" class="member-promotions">
-            <p class="empty-state">Loading lounge updates…</p>
-          </div>
-        </section>
-        <div class="member-content-grid">
-          <section class="hub-panel">
-            <div class="panel-heading">
-              <div><p class="card-kicker">USE YOUR POINTS</p><h3>Rewards</h3></div>
+        </header>
+
+        <div class="rooms-grid">
+          <article class="room room--ps5" data-reveal>
+            <div class="room-top">
+              <span class="room-tag">The room</span>
+              <span class="room-avail"><i aria-hidden="true"></i>1–4 players</span>
             </div>
-            <div id="rewardList" class="reward-grid"></div>
-            <h4 class="subsection-title">Your vouchers</h4>
-            <div id="voucherList" class="ledger-list"></div>
+            <div class="room-figure" aria-hidden="true">
+              <svg viewBox="0 0 560 320">
+                <rect class="rm-wall" x="26" y="26" width="508" height="268" rx="10"/>
+                <line class="rm-wall-thin" x1="26" y1="78" x2="534" y2="78"/>
+                <rect class="rm-screen" x="150" y="50" width="260" height="9" rx="4"/>
+                <path class="rm-dash" d="M150 84 108 196M410 84l42 112M150 84l170 130M410 84 240 214"/>
+                <circle class="rm-seat" cx="130" cy="212" r="26"/>
+                <circle class="rm-seat" cx="230" cy="238" r="26"/>
+                <circle class="rm-seat" cx="330" cy="238" r="26"/>
+                <circle class="rm-seat" cx="430" cy="212" r="26"/>
+                <text class="rm-label" x="150" y="104">SCREEN · 120&quot;</text>
+                <text class="rm-label" x="26" y="306">6.0 M × 4.2 M</text>
+                <text class="rm-label rm-label--right" x="534" y="306" text-anchor="end">SEATS 4</text>
+              </svg>
+            </div>
+            <h3 class="room-name">The PS5 suite</h3>
+            <p class="room-copy">A private room built around one large screen and four deep seats. Room-filling sound, a loaded console, and a door that stays shut for your group.</p>
+            <div class="room-rate">
+              <strong>₹200</strong>
+              <span>per hour<small>1 player · up to 4</small></span>
+            </div>
+            <ul class="room-specs">
+              <li><span>Players</span><strong>1 – 4</strong></li>
+              <li><span>Session</span><strong>1 – 8 hours</strong></li>
+              <li><span>In the room</span><strong>Screen · sound · seats</strong></li>
+            </ul>
+            <button class="btn btn-primary" type="button" data-book="ps5">Reserve the room <span class="arw" aria-hidden="true">↗</span></button>
+          </article>
+
+          <article class="room room--vr" data-reveal style="--delay:.08s">
+            <div class="room-top">
+              <span class="room-tag">VR bay</span>
+              <span class="room-avail"><i aria-hidden="true"></i>Blocks of 20 min</span>
+            </div>
+            <div class="room-figure" aria-hidden="true">
+              <svg viewBox="0 0 560 320">
+                <rect class="rm-wall" x="26" y="26" width="508" height="268" rx="10"/>
+                <rect class="rm-dash" x="196" y="96" width="168" height="140" rx="6"/>
+                <circle class="rm-orbit" cx="280" cy="166" r="96"/>
+                <path class="rm-headset" d="M246 152a34 34 0 0 1 68 0v20a20 20 0 0 1-20 20h-6a12 12 0 0 1-12-12v-14h-24v14a12 12 0 0 1-12 12h-6a20 20 0 0 1-20-20z"/>
+                <path class="rm-wave" d="M140 166h30M390 166h30M280 60v22M280 250v22"/>
+                <text class="rm-label" x="196" y="86">PLAY AREA 3.0 M</text>
+                <text class="rm-label" x="26" y="306">3.0 M × 3.0 M</text>
+                <text class="rm-label rm-label--right" x="534" y="306" text-anchor="end">HEADSET 1</text>
+              </svg>
+            </div>
+            <h3 class="room-name">The VR bay</h3>
+            <p class="room-copy">One headset and a cleared square of floor, booked in twenty-minute blocks so the session never feels rushed. The title library is loaded and ready.</p>
+            <div class="room-rate">
+              <strong>₹100</strong>
+              <span>per 20 minutes<small>headset included</small></span>
+            </div>
+            <ul class="room-specs">
+              <li><span>Headset</span><strong>1, included</strong></li>
+              <li><span>Blocks</span><strong>20 minutes</strong></li>
+              <li><span>Longest</span><strong>4 hours</strong></li>
+            </ul>
+            <button class="btn btn-outline" type="button" data-book="vr">Reserve VR time <span class="arw" aria-hidden="true">↗</span></button>
+          </article>
+        </div>
+
+        <figure class="plan" data-reveal>
+          <div class="plan-top"><span>Plan 01 · the floor</span><span>One room · one VR bay</span><span class="plan-swipe">Swipe the plan →</span></div>
+          <div class="plan-stage">
+            <svg viewBox="0 0 1040 560" role="img" aria-labelledby="planTitle planDesc">
+              <title id="planTitle">Floor plan of the lounge</title>
+              <desc id="planDesc">A single entrance opens into a central hall. The PS5 suite opens left; the VR bay opens right. A lounge sits below the suite and the café below the VR bay.</desc>
+              <defs>
+                <pattern id="planHatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <line x1="0" y1="0" x2="0" y2="7" stroke="#c77dff" stroke-opacity=".35" />
+                </pattern>
+              </defs>
+
+              <rect class="p-fill" x="120" y="80" width="800" height="400" />
+
+              <g class="plan-room" aria-label="The room, PS5 suite">
+                <rect class="p-fill" x="120" y="80" width="360" height="250" />
+              </g>
+              <g class="plan-room" aria-label="VR bay">
+                <rect class="p-fill" x="680" y="80" width="240" height="250" />
+              </g>
+
+              <rect class="p-wall" x="120" y="80" width="800" height="400" />
+              <line class="p-wall-thin" x1="480" y1="80" x2="480" y2="250" />
+              <line class="p-wall-thin" x1="480" y1="310" x2="480" y2="390" />
+              <line class="p-wall-thin" x1="480" y1="450" x2="480" y2="480" />
+              <line class="p-wall-thin" x1="680" y1="80" x2="680" y2="250" />
+              <line class="p-wall-thin" x1="680" y1="310" x2="680" y2="390" />
+              <line class="p-wall-thin" x1="680" y1="450" x2="680" y2="480" />
+              <line class="p-wall-thin" x1="120" y1="330" x2="480" y2="330" />
+              <line class="p-wall-thin" x1="680" y1="330" x2="920" y2="330" />
+
+              <line class="p-line" x1="480" y1="310" x2="420" y2="310" />
+              <path class="p-line" d="M420 310 A60 60 0 0 1 480 250" />
+              <line class="p-line" x1="680" y1="310" x2="740" y2="310" />
+              <path class="p-line" d="M740 310 A60 60 0 0 0 680 250" />
+              <line class="p-line" x1="600" y1="480" x2="600" y2="420" />
+              <path class="p-line" d="M540 480 A60 60 0 0 1 600 420" />
+
+              <rect class="p-screen" x="160" y="104" width="272" height="5" />
+              <text x="160" y="126">SCREEN</text>
+              <circle class="p-dot" cx="196" cy="200" r="13" />
+              <circle class="p-dot" cx="268" cy="200" r="13" />
+              <circle class="p-dot" cx="344" cy="200" r="13" />
+              <circle class="p-dot" cx="416" cy="200" r="13" />
+              <text x="160" y="244">FOUR SEATS · ONE SCREEN</text>
+
+              <rect class="p-dash" x="710" y="100" width="180" height="180" />
+              <circle class="p-dot" cx="800" cy="190" r="18" />
+              <circle class="p-dot" cx="800" cy="190" r="5" />
+              <text x="710" y="94">PLAY AREA 3.0 M</text>
+
+              <line class="p-dash" x1="570" y1="452" x2="570" y2="128" />
+              <polygon class="p-accent" points="570,116 564,130 576,130" />
+              <text x="584" y="120">AXIS</text>
+              <rect class="p-hatch" x="500" y="170" width="150" height="42" />
+              <rect class="p-line" x="500" y="170" width="150" height="42" />
+              <text x="500" y="162">DESK</text>
+
+              <text x="140" y="360">LOUNGE</text>
+              <rect class="p-line" x="140" y="374" width="120" height="26" />
+              <rect class="p-line" x="140" y="410" width="86" height="26" />
+              <text x="700" y="360">CAFÉ</text>
+              <rect class="p-hatch" x="700" y="374" width="200" height="40" />
+              <rect class="p-line" x="700" y="374" width="200" height="40" />
+              <circle class="p-dot" cx="740" cy="444" r="9" />
+              <circle class="p-dot" cx="800" cy="444" r="9" />
+              <circle class="p-dot" cx="860" cy="444" r="9" />
+
+              <text class="p-name" x="140" y="306">THE ROOM</text>
+              <text x="140" y="322">PS5 SUITE · 1—4 PLAYERS</text>
+              <text class="p-name" x="700" y="306">VR BAY</text>
+              <text x="700" y="322">VR BAY · 20 MIN BLOCKS</text>
+
+              <line class="p-dim" x1="120" y1="52" x2="480" y2="52" />
+              <line class="p-dim" x1="120" y1="45" x2="120" y2="59" />
+              <line class="p-dim" x1="480" y1="45" x2="480" y2="59" />
+              <text x="300" y="40" text-anchor="middle">6.0 M</text>
+              <line class="p-dim" x1="710" y1="52" x2="890" y2="52" />
+              <line class="p-dim" x1="710" y1="45" x2="710" y2="59" />
+              <line class="p-dim" x1="890" y1="45" x2="890" y2="59" />
+              <text x="800" y="40" text-anchor="middle">3.0 M</text>
+              <line class="p-dim" x1="100" y1="80" x2="100" y2="330" />
+              <line class="p-dim" x1="93" y1="80" x2="107" y2="80" />
+              <line class="p-dim" x1="93" y1="330" x2="107" y2="330" />
+              <text x="88" y="205" transform="rotate(-90 88 205)" text-anchor="middle">4.2 M</text>
+
+              <text x="608" y="506">ENTRY</text>
+              <line class="p-dim" x1="120" y1="522" x2="240" y2="522" />
+              <line class="p-dim" x1="120" y1="515" x2="120" y2="529" />
+              <line class="p-dim" x1="180" y1="515" x2="180" y2="529" />
+              <line class="p-dim" x1="240" y1="515" x2="240" y2="529" />
+              <text x="120" y="545" text-anchor="middle">0</text>
+              <text x="180" y="545" text-anchor="middle">1</text>
+              <text x="240" y="545" text-anchor="middle">2 M</text>
+            </svg>
+          </div>
+          <figcaption class="plan-foot">
+            <span>Door → room and VR bay. No shared floor.</span>
+            <span>Plan 01 · 60 px per metre</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="block shelf" id="library">
+      <div class="wrap">
+        <header class="sec-head shelf-head" data-reveal>
+          <p class="sec-kicker"><span>03</span>The shelf</p>
+          <div class="sec-title-row">
+            <h2>Nine games.<br><em>Already loaded.</em></h2>
+            <p class="sec-lede">Fighters, racers, football, open worlds. Pick something when you book, or decide once you're in the room — the console is set either way.</p>
+          </div>
+          <div class="shelf-tools">
+            <span class="shelf-count">09 titles</span>
+            <div class="shelf-arrows">
+              <button id="gamePrev" class="shelf-arrow" type="button" aria-label="Previous games">←</button>
+              <button id="gameNext" class="shelf-arrow" type="button" aria-label="Next games">→</button>
+            </div>
+          </div>
+        </header>
+
+        <div id="gameRail" class="library-rail" tabindex="0" aria-label="Game library carousel">
+          <p class="empty-state">Loading the shelf…</p>
+        </div>
+
+        <div class="shelf-foot">
+          <div class="shelf-progress" aria-hidden="true"><span id="gameProgress"></span></div>
+          <p class="shelf-note">Drag or scroll the shelf · Open a game to reserve</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block pass" id="journey">
+      <div class="wrap">
+        <div class="pass-grid">
+          <div class="journey-copy" data-reveal>
+            <p class="sec-kicker"><span>04</span>The pass</p>
+            <h2>Every hour<br><em>counts.</em></h2>
+            <p class="lead">Completed sessions add points and XP. Points buy rewards; XP moves you up the tiers and takes a slice off the room rate.</p>
+            <ul class="journey-perks">
+              <li><span class="perk-icon" aria-hidden="true">01</span><div><strong>10 points per completed hour</strong><small>Added automatically after every session.</small></div></li>
+              <li><span class="perk-icon" aria-hidden="true">02</span><div><strong>+50 every fifth visit</strong><small>XP and points, for turning up again.</small></div></li>
+              <li><span class="perk-icon" aria-hidden="true">03</span><div><strong>Up to 15% off the room</strong><small>Gamer, Elite and Galaxy Legend rates.</small></div></li>
+            </ul>
+            <button id="journeyCta" class="btn btn-primary" type="button">Open your pass <span class="arw" aria-hidden="true">↗</span></button>
+          </div>
+
+          <div class="journey-board" data-reveal style="--delay:.08s">
+            <div class="journey-board-top">
+              <span class="board-label">Your galaxy map</span>
+              <span id="journeyTierLabel" class="journey-tier-label">ROOKIE</span>
+            </div>
+            <div id="tierPath" class="tier-path" aria-label="Membership tier path">
+              <article class="tier-node is-current" data-tier="Rookie">
+                <span class="tier-node-dot"></span>
+                <strong>Rookie</strong>
+                <small>0 XP</small>
+              </article>
+              <article class="tier-node" data-tier="Gamer">
+                <span class="tier-node-dot"></span>
+                <strong>Gamer</strong>
+                <small>200 XP</small>
+              </article>
+              <article class="tier-node" data-tier="Elite">
+                <span class="tier-node-dot"></span>
+                <strong>Elite</strong>
+                <small>500 XP</small>
+              </article>
+              <article class="tier-node" data-tier="Galaxy Legend">
+                <span class="tier-node-dot"></span>
+                <strong>Galaxy Legend</strong>
+                <small>1,000 XP</small>
+              </article>
+            </div>
+            <div class="journey-band">
+              <div class="journey-band-copy">
+                <strong id="journeyXpValue">0 XP</strong>
+                <span id="journeyHint">Sign in to see your live progress.</span>
+              </div>
+              <div class="journey-meter" role="progressbar" aria-label="Progress to the next tier" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span id="journeyMeter"></span>
+              </div>
+            </div>
+            <div class="quest-heading"><span>Today's missions</span><span id="questCount">0 / 3</span></div>
+            <div id="questList" class="quest-list">
+              <article class="quest-card"><span class="quest-check">○</span><div><strong>First session</strong><small>Complete a booking at the lounge.</small></div><span class="quest-xp">+10</span></article>
+              <article class="quest-card"><span class="quest-check">○</span><div><strong>Regular</strong><small>Complete five sessions.</small></div><span class="quest-xp">+50</span></article>
+              <article class="quest-card"><span class="quest-check">○</span><div><strong>Treat yourself</strong><small>Claim a reward with your points.</small></div><span class="quest-xp">+25</span></article>
+            </div>
+            <div class="journey-board-footer">
+              <div><span>Reward points</span><strong id="journeyPointsValue">0</strong></div>
+              <div><span>Streak</span><strong id="journeyStreakValue">0 nights</strong></div>
+              <button id="journeyOpenDash" class="btn btn-ghost btn-sm" type="button">Open dashboard</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="note" id="promise">
+      <div class="wrap">
+        <article id="experienceSlider" class="promise-card" role="region" aria-roledescription="carousel" aria-label="A note from Quantum Galaxy" data-reveal>
+          <div class="promise-topline">
+            <span class="promise-label"><span class="promise-live-dot" aria-hidden="true"></span> A note from the lounge</span>
+            <span id="experienceCounter" class="promise-counter">01 / 04</span>
+          </div>
+
+          <div class="promise-body">
+            <div class="promise-stage">
+              <p id="experienceSlideOverline" class="promise-overline">01 — YOUR SESSION</p>
+              <h3 id="experienceSlide" aria-live="off" aria-atomic="true">A room that's <span class="promise-highlight">yours</span>.</h3>
+              <p id="experienceSlideCaption" class="promise-caption">A little space to play, connect, and make the session yours.</p>
+            </div>
+            <div class="promise-side">
+              <p class="promise-side-note">Four things we believe about a good night in. They have not changed since we opened the doors.</p>
+              <div class="promise-actions">
+                <button id="experienceAutoplay" class="promise-autoplay" type="button" aria-label="Pause message rotation" aria-pressed="false">Pause</button>
+                <button id="experiencePrevious" class="promise-arrow" type="button" aria-label="Previous message">←</button>
+                <button id="experienceNext" class="promise-arrow" type="button" aria-label="Next message">→</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="promise-footer">
+            <div class="promise-controls" aria-label="Choose a message">
+              <button type="button" data-experience-slide="0" aria-label="Show message 1 of 4" aria-pressed="true">01</button>
+              <button type="button" data-experience-slide="1" aria-label="Show message 2 of 4" aria-pressed="false">02</button>
+              <button type="button" data-experience-slide="2" aria-label="Show message 3 of 4" aria-pressed="false">03</button>
+              <button type="button" data-experience-slide="3" aria-label="Show message 4 of 4" aria-pressed="false">04</button>
+            </div>
+            <span class="small-note">Private by design</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="block rates" id="pricing">
+      <div class="wrap">
+        <header class="sec-head" data-reveal>
+          <p class="sec-kicker"><span>05</span>Rates</p>
+          <div class="sec-title-row">
+            <h2>What a night<br><em>costs.</em></h2>
+            <p class="sec-lede">Priced by the room, not the head. Book up to 180 days ahead and settle at the desk — nothing is charged online.</p>
+          </div>
+        </header>
+
+        <div class="rate-sheet" data-reveal>
+          <div class="rate-cols">
+            <div class="rate-col">
+              <div class="rate-col-head"><span>PlayStation 5</span><span>The room</span></div>
+              <div class="rate-figure"><strong>₹200</strong><span>per hour</span></div>
+              <p class="rate-copy">The whole suite for your group. The hourly rate covers the room and scales with how many of you are in it.</p>
+              <ul class="price-list">
+                <li><span>1 player</span><strong>₹200 / hour</strong></li>
+                <li><span>2 players</span><strong>₹300 / hour</strong></li>
+                <li><span>3 players</span><strong>₹360 / hour</strong></li>
+                <li><span>4 players</span><strong>₹400 / hour</strong></li>
+              </ul>
+              <button class="btn btn-primary" type="button" data-book="ps5">Reserve PS5 <span aria-hidden="true">↗</span></button>
+            </div>
+
+            <div class="rate-col rate-col--alt">
+              <div class="rate-col-head"><span>Virtual reality</span><span>VR bay</span></div>
+              <div class="rate-figure"><strong>₹100</strong><span>per 20 minutes</span></div>
+              <p class="rate-copy">The headset and the play space are yours for the slot, in twenty-minute blocks. The room stays closed to everyone else.</p>
+              <ul class="price-list">
+                <li><span>20-minute blocks</span><strong>₹100 each</strong></li>
+                <li><span>Longest session</span><strong>4 hours</strong></li>
+                <li><span>Availability</span><strong>4 PM – midnight</strong></li>
+              </ul>
+              <button class="btn btn-outline" type="button" data-book="vr">Reserve VR <span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+          <div class="rate-foot">
+            <span>Rates valid 2026 · one group per room</span>
+            <span>Payment at the lounge</span>
+          </div>
+        </div>
+
+        <div class="member-line" data-reveal>
+          <p>Play often enough and the pass starts paying you back.</p>
+          <div class="member-tier"><strong>5%</strong><span>Gamer</span></div>
+          <div class="member-tier"><strong>10%</strong><span>Elite</span></div>
+          <div class="member-tier"><strong>15%</strong><span>Galaxy Legend</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block visit" id="visit">
+      <div class="wrap">
+        <header class="sec-head" data-reveal>
+          <p class="sec-kicker"><span>06</span>The door</p>
+          <div class="sec-title-row">
+            <h2>Find the door.<br><em>We'll keep it shut.</em></h2>
+            <p class="sec-lede">The lounge sits at Nadakkapadam, Changanassery, Keralam 686536. Open 4 PM till midnight. Reserve first — the door only opens for the group booked in.</p>
+          </div>
+        </header>
+
+        <div class="visit-grid">
+          <div class="visit-card" data-reveal>
+            <p class="visit-label">Address</p>
+            <p class="visit-address">Quantum Galaxy<br>Nadakkapadam, Changanassery<br>Keralam 686536</p>
+            <dl class="visit-specs">
+              <div><dt>Bookings</dt><dd>4 PM — midnight</dd></div>
+              <div><dt>Café</dt><dd>3:30 PM — midnight</dd></div>
+              <div><dt>Phone</dt><dd><a href="tel:+919037004160">9037004160</a></dd></div>
+              <div><dt>WhatsApp</dt><dd><a href="https://wa.me/919037004160" target="_blank" rel="noopener noreferrer">Message us</a></dd></div>
+            </dl>
+            <a class="btn btn-primary" href="https://www.google.com/maps/dir/?api=1&amp;destination=Quantum%20Galaxy%2C%20Nadakkapadam%2C%20Changanassery%2C%20Keralam%20686536" target="_blank" rel="noopener noreferrer">Get directions <span class="arw" aria-hidden="true">↗</span></a>
+          </div>
+
+          <div class="visit-map" data-reveal style="--delay:.06s">
+            <div class="visit-map-bar"><span>Plate 02 · the site</span><span>Nadakkapadam · Keralam 686536</span></div>
+            <div class="visit-frame">
+              <iframe title="Google Map: Quantum Galaxy, Nadakkapadam, Changanassery" src="https://www.google.com/maps?q=Quantum%20Galaxy%2C%20Nadakkapadam%2C%20Changanassery%2C%20Keralam%20686536&amp;z=16&amp;output=embed" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            </div>
+            <div class="visit-map-bar">
+              <span>Changanassery, Kottayam district</span>
+              <a href="https://www.google.com/maps/search/?api=1&amp;query=Quantum%20Galaxy%2C%20Nadakkapadam%2C%20Changanassery%2C%20Keralam%20686536" target="_blank" rel="noopener noreferrer">Open in Maps ↗</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="accountSection" class="real-section hub-section" hidden>
+      <div class="hub-shell">
+        <header class="hub-head">
+          <div class="hub-head-copy">
+            <p class="hub-kicker">Your player profile</p>
+            <h2>Player hub</h2>
+            <p id="hubSubtitle" class="hub-subtitle">Your pass, your nights, your progress.</p>
+          </div>
+          <div class="hub-head-actions">
+            <button class="btn btn-outline btn-sm" type="button" data-open-pass>View pass</button>
+            <button class="btn btn-primary btn-sm" type="button" data-book="ps5">Reserve a room <span aria-hidden="true">↗</span></button>
+          </div>
+        </header>
+
+        <nav class="hub-tabs" aria-label="Player hub sections">
+          <button class="hub-tab is-active" type="button" data-hub-tab="overview" aria-pressed="true">Overview</button>
+          <button class="hub-tab" type="button" data-hub-tab="bookings" aria-pressed="false">Bookings <span id="hubBookingCount" class="hub-tab-count">0</span></button>
+          <button class="hub-tab" type="button" data-hub-tab="rewards" aria-pressed="false">Rewards</button>
+          <button class="hub-tab" type="button" data-hub-tab="activity" aria-pressed="false">Activity</button>
+        </nav>
+
+        <div class="hub-panels">
+          <section class="hub-panel-view" data-hub-panel="overview">
+            <div class="member-hub-grid">
+              <button class="member-pass" type="button" data-open-pass aria-label="Open your full membership pass">
+                <span class="pass-foil" aria-hidden="true"></span>
+                <span class="pass-orbit" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="member-pass-top">
+                  <span class="pass-brand">QUANTUM GALAXY</span>
+                  <span id="memberTierBadge" class="tier-badge">ROOKIE</span>
+                </span>
+                <span class="member-pass-main">
+                  <span class="member-pass-id">
+                    <span class="pass-label">PLAYER</span>
+                    <span id="memberName" class="pass-name"></span>
+                    <span id="memberUsername" class="member-handle"></span>
+                    <span class="pass-label">MEMBER ID</span>
+                    <span id="memberId" class="member-id-value"></span>
+                  </span>
+                  <img id="passCardQr" class="member-qr" alt="Membership QR code" hidden>
+                </span>
+                <span class="pass-points">
+                  <span><span class="pass-label">REWARD POINTS</span><strong id="memberPoints">0</strong></span>
+                  <span><span class="pass-label">LIFETIME XP</span><strong id="memberXp">0</strong></span>
+                  <span class="pass-open-cue">Open pass <i aria-hidden="true">↗</i></span>
+                </span>
+              </button>
+
+              <article class="progress-card">
+                <p class="card-kicker">LEVEL PROGRESS</p>
+                <div class="progress-title">
+                  <h3 id="progressTier">Rookie</h3>
+                  <span id="progressTarget"></span>
+                </div>
+                <div class="progress-track" role="progressbar" aria-label="Progress to next membership tier" aria-valuemin="0" aria-valuemax="100">
+                  <span id="tierProgress"></span>
+                </div>
+                <p id="progressCopy" class="muted"></p>
+                <ul id="tierPerks" class="tier-perks"></ul>
+                <div id="achievementList" class="achievement-list"></div>
+              </article>
+            </div>
+
+            <div id="memberStats" class="member-stats"></div>
+
+            <section class="hub-panel member-promo-panel">
+              <div class="panel-heading">
+                <div><p class="card-kicker">FROM THE LOUNGE</p><h3>On the radar</h3></div>
+              </div>
+              <div id="memberPromotions" class="member-promotions">
+                <p class="empty-state">Loading lounge updates…</p>
+              </div>
+            </section>
           </section>
-          <section class="hub-panel">
-            <div class="panel-heading">
-              <div><p class="card-kicker">YOUR JOURNEY</p><h3>Recent activity</h3></div>
+
+          <section class="hub-panel-view" data-hub-panel="bookings" hidden>
+            <div class="panel-intro">
+              <div><p class="card-kicker">UPCOMING &amp; PAST</p><h3>My bookings</h3><p>Tickets, times and room details. One booking keeps the room for your whole group.</p></div>
+              <button class="btn btn-primary btn-sm" type="button" data-book="ps5">New booking</button>
             </div>
-            <div id="ledgerList" class="ledger-list"></div>
+            <div id="bookingList" class="booking-list"></div>
+          </section>
+
+          <section class="hub-panel-view" data-hub-panel="rewards" hidden>
+            <div class="panel-intro">
+              <div><p class="card-kicker">USE YOUR POINTS</p><h3>Rewards</h3><p>Points are earned per completed hour and never expire. Spend them without touching your tier progress.</p></div>
+            </div>
+            <div class="member-content-grid">
+              <section class="hub-panel">
+                <div class="panel-heading"><div><p class="card-kicker">THE CATALOGUE</p><h3>Claim a reward</h3></div></div>
+                <div id="rewardList" class="reward-grid"></div>
+              </section>
+              <section class="hub-panel">
+                <div class="panel-heading"><div><p class="card-kicker">READY TO USE</p><h3>Your vouchers</h3></div></div>
+                <div id="voucherList" class="ledger-list"></div>
+                <details class="member-tips">
+                  <summary>How claiming works</summary>
+                  <ol>
+                    <li>Earn 10 XP and 10 reward points per completed hour. VR sessions earn proportionally for each 20-minute block. Every fifth completed booking adds 50 XP and 50 reward points.</li>
+                    <li>Lifetime XP unlocks membership tiers. Reward points can be spent without lowering your tier progress.</li>
+                    <li>Each reward can be claimed once per member. Vouchers expire 90 days after issue; show the code to staff to redeem it.</li>
+                    <li>Rewards cannot be combined with tier discounts or promo codes.</li>
+                  </ol>
+                </details>
+              </section>
+            </div>
+          </section>
+
+          <section class="hub-panel-view" data-hub-panel="activity" hidden>
+            <div class="panel-intro">
+              <div><p class="card-kicker">YOUR JOURNEY</p><h3>Recent activity</h3><p>Every point and every XP change, newest first.</p></div>
+            </div>
+            <section class="hub-panel"><div id="ledgerList" class="ledger-list"></div></section>
           </section>
         </div>
-        <section class="hub-panel bookings-panel">
-          <div class="panel-heading"><div><p class="card-kicker">UPCOMING & PAST</p><h3>My bookings</h3></div></div>
-          <div id="bookingList" class="booking-list"></div>
-        </section>
       </div>
     </section>
 
@@ -197,10 +784,11 @@
             </form>
             <div id="memberLookupResult" class="staff-result" hidden></div>
             <form id="bonusForm" class="bonus-form" hidden>
-              <h4>Award loyalty points</h4>
+              <h4>Award XP and reward points</h4>
+              <p class="muted">This adjustment adds to both balances and records your staff account and reason.</p>
               <label>Points<input name="points" type="number" min="1" max="200" value="50" required></label>
-              <label>Reason<input name="reason" maxlength="120" placeholder="Visit milestone, referral, etc." required></label>
-              <button class="btn btn-primary" type="submit">Award points</button>
+              <label>Reason<input name="reason" minlength="3" maxlength="120" placeholder="Visit milestone, referral, etc." required></label>
+              <button class="btn btn-primary" type="submit">Award XP and points</button>
               <p id="bonusError" class="form-error" hidden></p>
             </form>
           </section>
@@ -210,11 +798,39 @@
           </section>
           <section class="hub-panel">
             <div class="panel-heading"><div><p class="card-kicker">REPORTING</p><h3>Export customer data</h3></div></div>
-            <p class="muted">Download users, bookings, the points ledger, and vouchers as a real Excel workbook. Login credentials and session tokens are never included.</p>
+            <p class="muted">Download users, bookings, the XP and points ledger, vouchers, and reward catalogue as a real Excel workbook. Login credentials and session tokens are never included.</p>
             <button id="exportXlsxButton" class="btn btn-outline" type="button">Download .xlsx</button>
             <p id="exportError" class="form-error" hidden></p>
           </section>
         </div>
+        <section class="hub-panel loyalty-admin-panel">
+          <div class="panel-heading"><div><p class="card-kicker">LOYALTY MANAGEMENT</p><h3>Program health</h3></div></div>
+          <div id="loyaltyMetrics" class="member-stats"></div>
+          <div class="loyalty-admin-grid">
+            <section>
+              <h4>Reward catalogue</h4>
+              <p class="muted">Keep up to three rewards active. Updates never erase existing vouchers or claim history.</p>
+              <form id="rewardForm" class="staff-form">
+                <input id="rewardId" name="id" type="hidden">
+                <label>Reward name<input name="label" minlength="2" maxlength="100" required placeholder="₹50 suite credit"></label>
+                <label>Points required<input name="cost" type="number" min="1" max="1000000" step="1" required></label>
+                <label>Value and conditions<textarea name="details" minlength="8" maxlength="400" rows="3" required placeholder="What the member receives and any restrictions"></textarea></label>
+                <label class="marketing-checkbox"><input name="active" type="checkbox" checked> Available to members</label>
+                <div class="marketing-form-actions">
+                  <button id="rewardSave" class="btn btn-primary" type="submit">Create reward</button>
+                  <button class="btn btn-outline" type="button" data-reset-reward hidden>Cancel edit</button>
+                </div>
+                <p id="rewardError" class="form-error" hidden></p>
+              </form>
+              <div id="rewardAdminList" class="marketing-list"></div>
+            </section>
+            <section>
+              <h4>Staff point adjustments</h4>
+              <p class="muted">Most recent manual XP and point awards, including staff attribution and the recorded reason.</p>
+              <div id="loyaltyActivity" class="ledger-list"></div>
+            </section>
+          </div>
+        </section>
         <div class="staff-tools-grid marketing-tools-grid">
           <section class="hub-panel">
             <div class="panel-heading"><div><p class="card-kicker">LIMITED REDEMPTIONS</p><h3>Promo codes</h3></div></div>
@@ -259,46 +875,189 @@
           </section>
         </div>
         <section class="hub-panel staff-bookings-panel">
-          <div class="panel-heading"><div><p class="card-kicker">GTA VI PRE-BOOKING</p><h3>Requests awaiting approval</h3></div></div>
-          <div id="gta6ApprovalList" class="booking-list"></div>
-        </section>
-        <section class="hub-panel staff-bookings-panel">
           <div class="panel-heading"><div><p class="card-kicker">DAILY OPERATIONS</p><h3>Bookings</h3></div></div>
           <div id="staffBookingList" class="booking-list"></div>
         </section>
         <section class="hub-panel staff-vouchers-panel">
-          <div class="panel-heading"><div><p class="card-kicker">REDEMPTIONS</p><h3>Open member vouchers</h3></div></div>
+          <div class="panel-heading"><div><p class="card-kicker">REDEMPTIONS</p><h3>Member vouchers</h3></div></div>
           <div id="staffVoucherList" class="ledger-list"></div>
         </section>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <a class="brand" href="/" aria-label="Quantum Galaxy home">
-        <img src="/assets/brand-logo.jpe" alt="" class="brand-image">
-        <span>QUANTUM GALAXY</span>
-      </a>
-      <div class="footer-info">
-        <p class="footer-hours"><strong>Gaming café</strong><span>3:30 PM–midnight</span></p>
-        <div class="footer-links" aria-label="Contact Quantum Galaxy">
-          <a class="footer-icon-link" href="https://wa.me/919037004160" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp 9037004160" title="WhatsApp">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 11.8a8.2 8.2 0 0 1-12.1 7.1L3 20l1.2-4.9a8.2 8.2 0 1 1 16-3.3Z"/><path d="M9 8.2c.2-.5.4-.5.7-.5h.5c.2 0 .4.1.5.4l.7 1.7c.1.2.1.4 0 .6l-.5.7c-.2.2-.2.4 0 .6.4.7 1.1 1.3 1.8 1.7.2.1.4.1.6-.1l.7-.8c.2-.2.4-.2.6-.1l1.6.8c.2.1.3.3.3.5-.1.6-.4 1.2-.9 1.5-.5.4-1.2.5-2 .2-1.1-.3-2.4-1-3.6-2.1-1-.9-1.8-2.1-2.1-3.1-.3-.8-.1-1.5.3-2Z"/></svg>
-            <span>WhatsApp</span>
+  <footer class="site-footer qg-footer">
+    <div class="wrap">
+      <div class="foot-top">
+        <div>
+          <p class="mark">Tonight</p>
+          <h2>Pick a night. Take the room.</h2>
+        </div>
+        <button class="btn btn-primary btn-lg" type="button" data-book="ps5">Reserve a room <span class="arw" aria-hidden="true">↗</span></button>
+      </div>
+
+      <div class="foot-rules">
+        <strong>House rules</strong>
+        <span>One group at a time</span>
+        <span>Café till midnight</span>
+        <span>20-minute VR blocks</span>
+        <span>Pay at the desk</span>
+      </div>
+
+      <div class="foot-grid">
+        <div class="foot-brand">
+          <a class="brand" href="/" aria-label="Quantum Galaxy home">
+            <span class="brand-mark" aria-hidden="true">QG</span>
+            <span class="brand-type">Quantum Galaxy</span>
           </a>
-          <a class="footer-icon-link" href="tel:+919037004160" aria-label="Call 9037004160" title="Call">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.1 3.8 9.5 3c.6-.2 1.2.1 1.4.7l1.2 3.1c.2.5 0 1-.4 1.4l-1.5 1.2a14 14 0 0 0 4.4 4.4l1.2-1.5c.3-.4.9-.6 1.4-.4l3.1 1.2c.6.2.9.8.7 1.4l-.8 2.4c-.2.6-.8 1-1.4 1C10.8 18 6 13.2 6.1 6.5c0-1.3.4-2.3 1-2.7Z"/></svg>
-            <span>Call</span>
-          </a>
-          <a class="footer-icon-link" href="https://www.instagram.com/quantumgalaxy.in/" target="_blank" rel="noopener noreferrer" aria-label="Instagram quantumgalaxy.in" title="Instagram">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle class="icon-fill" cx="17.7" cy="6.5" r="1"/></svg>
-            <span>Instagram</span>
-          </a>
+          <p>A late-night lounge for the games you love and the people you bring. One room and a VR bay, never shared with anyone else.</p>
+          <p class="foot-address">Nadakkapadam, Changanassery<br>Keralam 686536</p>
+          <a class="foot-dir" href="https://www.google.com/maps/dir/?api=1&amp;destination=Quantum%20Galaxy%2C%20Nadakkapadam%2C%20Changanassery%2C%20Keralam%20686536" target="_blank" rel="noopener noreferrer">Get directions <span aria-hidden="true">↗</span></a>
+          <span class="foot-status"><i aria-hidden="true"></i> Open tonight until midnight</span>
+        </div>
+        <div class="foot-col">
+          <h3>Hours</h3>
+          <p><span>Café</span><strong>3:30 PM–midnight</strong></p>
+          <p><span>Bookings</span><strong>4 PM–midnight</strong></p>
+          <p class="foot-small">Slots open up to 180 days ahead.</p>
+        </div>
+        <div class="foot-col">
+          <h3>Contact</h3>
+          <a href="https://wa.me/919037004160" target="_blank" rel="noopener noreferrer">WhatsApp <span aria-hidden="true">↗</span></a>
+          <a href="tel:+919037004160">9037004160 <span aria-hidden="true">↗</span></a>
+          <a href="https://www.instagram.com/quantumgalaxy.in/" target="_blank" rel="noopener noreferrer">@quantumgalaxy.in <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="foot-col">
+          <h3>Good to know</h3>
+          <p class="foot-small">The room closes to everyone else for the length of your slot.</p>
+          <p class="foot-small">Amounts are due at the lounge. Online payment is not collected.</p>
         </div>
       </div>
+
+      <div class="foot-bottom">
+        <span>© 2026 Quantum Galaxy</span>
+        <span>Play · Stay · Repeat</span>
+        <a href="#top" class="link-line" style="border-bottom:0;padding:0">Back to top ↑</a>
+      </div>
     </div>
+    <p class="foot-word" aria-hidden="true">Quantum</p>
   </footer>
+
+
+
+  <div id="playerDrawer" class="player-drawer" hidden>
+    <div class="drawer-scrim" data-drawer-close></div>
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <div class="drawer-top">
+        <span class="drawer-eyebrow">Your Quantum Galaxy</span>
+        <button class="drawer-close" type="button" data-drawer-close aria-label="Close player menu">&times;</button>
+      </div>
+
+      <button class="drawer-pass" type="button" data-open-pass aria-label="Open your full membership pass">
+        <span class="drawer-pass-top">
+          <span class="drawer-eyebrow">Member pass</span>
+          <span id="drawerTier" class="drawer-tier">ROOKIE</span>
+        </span>
+        <span class="drawer-pass-main">
+          <span class="drawer-avatar-frame">
+            <img id="drawerAvatar" src="/assets/avatars/nova.jpg" alt="">
+            <span class="drawer-avatar-glow" aria-hidden="true"></span>
+          </span>
+          <span class="drawer-pass-copy">
+            <strong id="drawerTitle">Player</strong>
+            <span id="drawerHandle">@player</span>
+          </span>
+          <img id="drawerPassQr" class="drawer-pass-qr" alt="Membership QR code" hidden>
+        </span>
+        <span class="drawer-pass-foot">
+          <span><span class="drawer-eyebrow">Points</span><strong id="drawerPoints">0</strong></span>
+          <span><span class="drawer-eyebrow">XP</span><strong id="drawerXp">0</strong></span>
+          <span class="drawer-pass-cue">Open pass ↗</span>
+        </span>
+      </button>
+
+      <nav class="drawer-nav" aria-label="Player menu">
+        <button type="button" data-drawer-view="dashboard" class="is-active">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+          <span class="drawer-nav-copy"><strong>Overview</strong><small>Your night at a glance</small></span>
+        </button>
+        <button type="button" data-drawer-view="bookings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M8 3.5v4M16 3.5v4M3.5 10.5h17"/></svg>
+          <span class="drawer-nav-copy"><strong>Bookings</strong><small>Tickets and times</small></span>
+          <span id="drawerBookingCount" class="drawer-count">0</span>
+        </button>
+        <button type="button" data-drawer-view="tournaments">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0Z"/><path d="M8 5.5H5.5V7a3 3 0 0 0 3 3M16 5.5h2.5V7a3 3 0 0 1-3 3M12 13v4M8.5 20.5h7"/></svg>
+          <span class="drawer-nav-copy"><strong>Tournaments</strong><small>Brackets and leaderboard</small></span>
+        </button>
+        <button type="button" data-drawer-view="profile">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+          <span class="drawer-nav-copy"><strong>Profile</strong><small>Identity and avatar</small></span>
+        </button>
+      </nav>
+      <div id="drawerView" class="drawer-view"></div>
+      <div class="drawer-extra">
+        <button id="accountNav" class="drawer-link" type="button" hidden>Full player hub <span aria-hidden="true">↗</span></button>
+        <button id="staffNav" class="drawer-link" type="button" hidden>Staff desk <span aria-hidden="true">→</span></button>
+      </div>
+      <div class="drawer-footer">
+        <button id="drawerLogout" class="drawer-logout" type="button">Log out</button>
+        <p>Member pass · Quantum Galaxy</p>
+      </div>
+    </aside>
+  </div>
+
+  <div id="passModal" class="modal-overlay pass-overlay" hidden>
+    <section class="modal-container pass-modal" role="dialog" aria-modal="true" aria-labelledby="passModalTitle">
+      <header class="modal-header">
+        <div>
+          <p class="eyebrow">Quantum Galaxy membership</p>
+          <h2 id="passModalTitle">Your pass</h2>
+        </div>
+        <button class="modal-close-btn" type="button" data-close="passModal" aria-label="Close">&times;</button>
+      </header>
+
+      <article class="pass-hero">
+        <span class="pass-foil" aria-hidden="true"></span>
+        <span class="pass-orbit" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="pass-hero-top">
+          <span class="pass-brand">QUANTUM GALAXY</span>
+          <span id="passModalTier" class="tier-badge">ROOKIE</span>
+        </div>
+        <div class="pass-hero-main">
+          <div>
+            <p class="pass-label">MEMBER</p>
+            <h3 id="passModalName"></h3>
+            <p id="passModalHandle" class="member-handle"></p>
+            <p class="pass-label">MEMBER ID</p>
+            <p id="passModalId" class="member-id-value"></p>
+          </div>
+          <div class="pass-hero-qr">
+            <img id="memberQr" alt="Membership QR code" hidden>
+            <span id="passQrFallback">Loading pass…</span>
+          </div>
+        </div>
+        <div class="pass-hero-foot">
+          <div><span class="pass-label">REWARD POINTS</span><strong id="passModalPoints">0</strong></div>
+          <div><span class="pass-label">LIFETIME XP</span><strong id="passModalXp">0</strong></div>
+          <div><span class="pass-label">MEMBER SINCE</span><strong id="passModalSince">—</strong></div>
+        </div>
+      </article>
+
+      <div class="pass-next">
+        <div class="pass-next-head"><span class="card-kicker">Tier progress</span><strong id="passModalTarget"></strong></div>
+        <div class="pass-track" role="progressbar" aria-label="Progress to the next tier" aria-valuemin="0" aria-valuemax="100"><span id="passModalProgress"></span></div>
+      </div>
+
+      <ul id="passModalPerks" class="pass-perks"></ul>
+
+      <div class="pass-actions">
+        <button class="btn btn-primary" type="button" data-pass-book="ps5">Book with your pass</button>
+        <button class="btn btn-outline" type="button" data-hub-open="rewards">Spend points</button>
+      </div>
+      <p class="pass-fineprint">Show this pass at the desk to check in. Points never expire; tiers are based on lifetime XP.</p>
+    </section>
+  </div>
 
   <div id="siteMessage" class="site-message" role="status" aria-live="polite"></div>
 
@@ -316,11 +1075,17 @@
         <button type="button" class="auth-tab" data-auth-tab="register">Create account</button>
       </div>
       <form id="loginForm" class="auth-form">
-        <label>Email, phone, or member ID
+        <label>Email, phone, member ID, or username
           <input name="identifier" autocomplete="username" required>
         </label>
         <label>Password
-          <input name="password" type="password" autocomplete="current-password" required>
+          <span class="password-input-wrap">
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+            <button class="password-toggle" type="button" data-password-toggle="loginPassword" aria-label="Show password" aria-controls="loginPassword" aria-pressed="false">
+              <svg class="password-icon-show" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg>
+              <svg class="password-icon-hide" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6.2A10.7 10.7 0 0 1 12 6c6.3 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.8M6.2 6.3C3.8 7.8 2.5 12 2.5 12s3.2 6 9.5 6c1 0 1.9-.2 2.7-.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+            </button>
+          </span>
         </label>
         <button class="btn btn-primary" type="submit">Sign in</button>
         <p class="form-error" id="loginError" hidden></p>
@@ -335,8 +1100,30 @@
         <label>Phone
           <input name="phone" type="tel" autocomplete="tel" required>
         </label>
+        <label>Choose your username
+          <input id="registerUsername" name="username" minlength="3" maxlength="18" pattern="[A-Za-z0-9_]{3,18}" autocomplete="username" placeholder="e.g. night_owl" required>
+          <small id="usernameStatus" class="field-hint">3–18 letters, numbers or underscores. Your unique @handle in the lounge.</small>
+        </label>
+        <fieldset class="avatar-picker">
+          <legend>Pick your avatar</legend>
+          <div class="avatar-picker-grid" role="radiogroup" aria-label="Choose an avatar">
+            <button class="avatar-choice is-selected" type="button" data-avatar-choice="register" data-avatar="nova" role="radio" aria-checked="true"><img src="/assets/avatars/nova.jpg" alt="Nova avatar"><span>Nova</span></button>
+            <button class="avatar-choice" type="button" data-avatar-choice="register" data-avatar="rebel" role="radio" aria-checked="false"><img src="/assets/avatars/rebel.jpg" alt="Rebel avatar"><span>Rebel</span></button>
+            <button class="avatar-choice" type="button" data-avatar-choice="register" data-avatar="ember" role="radio" aria-checked="false"><img src="/assets/avatars/ember.jpg" alt="Ember avatar"><span>Ember</span></button>
+            <button class="avatar-choice" type="button" data-avatar-choice="register" data-avatar="frost" role="radio" aria-checked="false"><img src="/assets/avatars/frost.jpg" alt="Frost avatar"><span>Frost</span></button>
+            <button class="avatar-choice" type="button" data-avatar-choice="register" data-avatar="vibe" role="radio" aria-checked="false"><img src="/assets/avatars/vibe.jpg" alt="Vibe avatar"><span>Vibe</span></button>
+            <button class="avatar-choice" type="button" data-avatar-choice="register" data-avatar="sage" role="radio" aria-checked="false"><img src="/assets/avatars/sage.jpg" alt="Sage avatar"><span>Sage</span></button>
+          </div>
+          <input id="registerAvatar" type="hidden" name="avatar" value="nova">
+        </fieldset>
         <label>Password (at least 8 characters)
-          <input name="password" type="password" autocomplete="new-password" minlength="8" required>
+          <span class="password-input-wrap">
+            <input id="registerPassword" name="password" type="password" autocomplete="new-password" minlength="8" required>
+            <button class="password-toggle" type="button" data-password-toggle="registerPassword" aria-label="Show password" aria-controls="registerPassword" aria-pressed="false">
+              <svg class="password-icon-show" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg>
+              <svg class="password-icon-hide" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6.2A10.7 10.7 0 0 1 12 6c6.3 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.8M6.2 6.3C3.8 7.8 2.5 12 2.5 12s3.2 6 9.5 6c1 0 1.9-.2 2.7-.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+            </button>
+          </span>
         </label>
         <button class="btn btn-primary" type="submit">Create account</button>
         <p class="form-error" id="registerError" hidden></p>
@@ -358,7 +1145,6 @@
           <select id="bookingType" name="bookingType">
             <option value="ps5">PlayStation 5</option>
             <option value="vr">VR</option>
-            <option value="gta6">GTA VI pre-booking</option>
           </select>
         </label>
         <label id="playerCountField">Players
@@ -467,5 +1253,7 @@
   </div>
 
   <script src="/app.js" defer></script>
+  <script src="/experience.js" defer></script>
+  <script src="/story.js" defer></script>
 </body>
 </html>
