@@ -1,5 +1,8 @@
 import type { MetadataRoute } from "next";
 
+// Written once at build time, so it also works in the static export.
+export const dynamic = "force-static";
+
 const BASE = "https://quantumgalaxy.in";
 
 export default function sitemap(): MetadataRoute.Sitemap {

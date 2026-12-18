@@ -1,0 +1,22 @@
+// Cloudflare deploy settings for the site (`npx wrangler deploy`, run in web/
+// after `npm run build:static`). "name" must match the Worker's name in the
+// Cloudflare dashboard.
+{
+  "name": "quantum",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    // /player/bookings serves player/bookings.html; unknown paths get the
+    // site's own 404 page.
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    // Only API calls run the Worker; pages and files never do.
+    "run_worker_first": ["/api/*"]
+  },
+  // API_ORIGIN (the Render address) is set in the dashboard, under
+  // Settings → Variables and Secrets; keep it there across deploys.
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}
