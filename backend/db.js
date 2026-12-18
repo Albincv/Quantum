@@ -5,44 +5,58 @@ const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const ZONE = 'Asia/Kolkata';
-const GTA6_EVENT_DATE = '2026-11-19';
 
 const HARDWARE = {
   ps5: {
     id: 'ps5',
-    name: 'PlayStation 5 Suite',
+    name: 'PlayStation 5',
     art: 'ps5',
-    summary: 'One PlayStation 5 setup, booked by the hour for one to four players.',
-    specs: ['One PS5 console', 'One screen', '1–4 players']
+    summary: 'The private room with the PlayStation 5, a big screen and four seats.',
+    specs: ['The whole room', 'One PS5 and one screen', '1–4 players']
   },
+  // VR is no longer booked on its own: it is an add-on to a PS5 booking (see
+  // PRICING.vr). The entry stays so older VR bookings and the VR station still read.
   vr: {
     id: 'vr',
-    name: 'VR Holodeck',
+    name: 'VR',
     art: 'vr',
-    summary: 'One VR setup, booked in 20-minute sessions.',
-    specs: ['One VR setup', '20-minute sessions', '₹100 per 20 minutes']
+    summary: 'VR turns added to a PS5 booking, played in the same room.',
+    specs: ['Added to a PS5 booking', 'One VR headset', '15-minute turns']
   }
 };
 
 const PRICING = {
   ps5PerHourByPlayers: { 1: 200, 2: 300, 3: 360, 4: 400 },
-  gta6PerHour: 250,
-  vrPer20Minutes: 100
+  // VR add-on: each turn is 15 minutes on the one headset, during the PS5 session.
+  vr: { perTurn: 80, turnMinutes: 15, maxTurns: 4 }
 };
 
 const TIERS = [
   { name: 'Rookie', min: 0, discount: 0, next: 'Gamer', target: 200, perks: ['Standard booking rates', '10 XP per completed hour', 'Digital membership pass'] },
-  { name: 'Gamer', min: 200, discount: 0.05, next: 'Elite', target: 500, perks: ['5% off PS5 and VR bookings', '50 XP every fifth completed visit', 'Redeem points for rewards'] },
+  { name: 'Gamer', min: 200, discount: 0.05, next: 'Elite', target: 500, perks: ['5% off PS5 and VR bookings', '50 XP and 50 points every fifth completed booking', 'Redeem points for rewards'] },
   { name: 'Elite', min: 500, discount: 0.1, next: 'Galaxy Legend', target: 1000, perks: ['10% off PS5 and VR bookings', 'Member progress and achievements', 'Redeem points for rewards'] },
   { name: 'Galaxy Legend', min: 1000, discount: 0.15, next: null, target: null, perks: ['15% off PS5 and VR bookings', 'Top membership tier', 'Redeem points for rewards'] }
 ];
 
-const REWARDS = {
-  credit50: { id: 'credit50', cost: 100, label: '₹50 suite credit' },
-  hour: { id: 'hour', cost: 250, label: '1 free hour pass' },
-  vip: { id: 'vip', cost: 500, label: 'VIP day pass' },
-  legend: { id: 'legend', cost: 1000, label: 'Galaxy Legend status pass' }
-};
+const AVATARS = ['knight', 'visor', 'arcanist', 'corsair', 'shinobi', 'tiger', 'visitor', 'reaper', 'wyrm', 'orbiter', 'raider', 'oni', 'phoenix', 'wolf', 'imp'];
+
+const TOURNAMENT_SEEDS = [
+  { id: 'trn_fc26', title: 'FC 26 Monthly Cup', game: 'EA FC 26', format: 'Single elimination · 8 players', starts_at: '2026-12-12 19:00', entry_fee: 150, prize: '₹4,000 prize pool', capacity: 8, accent: '#b39aff', sort: 1 },
+  { id: 'trn_mk1', title: 'MK1 Monthly Cup', game: 'Mortal Kombat 1', format: 'Single elimination · 8 players', starts_at: '2027-01-09 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 2 },
+  { id: 'trn_wwe', title: 'WWE 2K26 Monthly Cup', game: 'WWE 2K26', format: 'Single elimination · 8 players', starts_at: '2027-02-13 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 3 }
+];
+
+const REFERRAL_MILESTONES = [
+  { count: 6, amount: 150, points: 60, label: '₹150 referral credit' },
+  { count: 12, amount: 300, points: 120, label: '₹300 referral credit' }
+];
+
+const REWARD_SEEDS = [
+  { id: 'credit50', cost: 100, label: '₹50 suite credit', details: '₹50 off one standard PS5 or VR booking. Cannot be combined with tier discounts or promo codes.', active: 1 },
+  { id: 'hour', cost: 250, label: '1 free hour pass', details: 'One complimentary hour on a standard booking. Cannot be combined with tier discounts or promo codes.', active: 0 },
+  { id: 'vip', cost: 500, label: 'VIP day pass', details: 'VIP benefits must be confirmed by lounge staff before this reward is activated.', active: 0 },
+  { id: 'legend', cost: 1000, label: 'Galaxy Legend status pass', details: 'This reward is inactive. Membership tier is based on lifetime XP.', active: 0 }
+];
 
 function fail(status, message) {
   const error = new Error(message);
@@ -92,6 +106,25 @@ function toMinutes(hhmm) {
   return hour * 60 + minute;
 }
 
+// Messages to members give times on the 12-hour clock ("4 pm", "3:30 pm"), as the site does.
+// Only the wording changes: stored and compared times stay "HH:MM".
+function time12(hhmm) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(hhmm ?? ''));
+  if (!match) return String(hhmm ?? '');
+  const hour = Number(match[1]) % 24;
+  const suffix = hour < 12 ? 'am' : 'pm';
+  const h12 = hour % 12 || 12;
+  return Number(match[2]) ? `${h12}:${match[2]} ${suffix}` : `${h12} ${suffix}`;
+}
+
+// When a booking ends, in the same wording: "6 pm", or "midnight" for a close at 00:00.
+function endTime12(start, durationHours) {
+  const end = toMinutes(start) + Math.round(Number(durationHours) * 60);
+  if (end % 1440 === 0) return 'midnight';
+  const minutes = end % 1440;
+  return time12(`${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`);
+}
+
 function overlaps(startA, durationA, startB, durationB) {
   const a = toMinutes(startA);
   const b = toMinutes(startB);
@@ -103,15 +136,6 @@ function validISODate(value) {
   const [year, month, day] = value.split('-').map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
-
-function gta6BlockedReason(date, start, durationMinutes) {
-  if (date === GTA6_EVENT_DATE) {
-    if (overlaps(start, durationMinutes / 60, '10:00', 3)
-      || overlaps(start, durationMinutes / 60, '17:00', 2)) return 'Booked';
-  }
-  if (overlaps(start, durationMinutes / 60, '13:00', 2)) return 'Break';
-  return '';
 }
 
 function hardwareOfStation(station) {
@@ -151,6 +175,36 @@ function nid(prefix) {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 }
 
+function usernameBase(name) {
+  const base = String(name || 'player').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 14);
+  return base.length >= 3 ? base : 'player';
+}
+
+function validUsername(value) {
+  return /^[a-z0-9_]{3,18}$/.test(String(value || '').toLowerCase());
+}
+
+function usernameTaken(value, exceptUserId = null) {
+  const row = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(value);
+  return Boolean(row && row.id !== exceptUserId);
+}
+
+function uniqueUsername(preferred, name) {
+  const cleaned = String(preferred || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18);
+  const base = cleaned.length >= 3 ? cleaned : usernameBase(name);
+  if (!usernameTaken(base)) return base;
+  for (let suffix = 2; suffix < 1000; suffix += 1) {
+    const candidate = `${base.slice(0, 14)}_${suffix}`;
+    if (!usernameTaken(candidate)) return candidate;
+  }
+  return `${base.slice(0, 8)}_${crypto.randomBytes(2).toString('hex')}`;
+}
+
+function defaultAvatar(seed) {
+  const total = String(seed || '').split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
+  return AVATARS[total % AVATARS.length];
+}
+
 function publicUser(row) {
   if (!row) return null;
   const user = { ...row };
@@ -159,8 +213,9 @@ function publicUser(row) {
 }
 
 const dataDir = path.join(__dirname, 'data');
-fs.mkdirSync(dataDir, { recursive: true });
-const db = new DatabaseSync(path.join(dataDir, 'lounge.db'));
+const dbPath = process.env.QUANTUM_GALAXY_DB_PATH || path.join(dataDir, 'lounge.db');
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
 db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
@@ -216,6 +271,604 @@ function ensureColumn(table, column, definition) {
 
 ensureColumn('bookings', 'promo_code', 'TEXT');
 ensureColumn('bookings', 'promo_discount', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('bookings', 'referral_coupon_id', 'TEXT');
+ensureColumn('bookings', 'referral_discount', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('bookings', 'vr_turns', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('bookings', 'vr_amount', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('users', 'referral_code', 'TEXT');
+ensureColumn('users', 'referred_by', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
+ensureColumn('users', 'referral_milestone', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('notifications', 'sent_by', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
+
+// The single-station tournament system: one PS5, one display, a 20-minute queue.
+ensureColumn('tournaments', 'station', "TEXT NOT NULL DEFAULT 'PS5-01'");
+ensureColumn('tournaments', 'match_minutes', 'INTEGER NOT NULL DEFAULT 20');
+ensureColumn('tournaments', 'registration_closes_at', 'TEXT');
+ensureColumn('tournaments', 'current_round', 'TEXT');
+ensureColumn('tournaments', 'champion_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
+ensureColumn('tournaments', 'completed_at', 'TEXT');
+
+const hadXpDelta = db.prepare('PRAGMA table_info(loyalty_transactions)').all()
+  .some((column) => column.name === 'xp_delta');
+ensureColumn('loyalty_transactions', 'xp_delta', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('loyalty_transactions', 'actor_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
+if (!hadXpDelta) {
+  db.exec(`
+    UPDATE loyalty_transactions
+    SET xp_delta = CASE WHEN type IN ('earn', 'bonus') AND points > 0 THEN points ELSE 0 END
+  `);
+}
+
+ensureColumn('vouchers', 'reward_id', 'TEXT REFERENCES loyalty_rewards(id) ON DELETE SET NULL');
+ensureColumn('vouchers', 'code', 'TEXT');
+ensureColumn('vouchers', 'expires_at', 'TEXT');
+ensureColumn('vouchers', 'used_at', 'TEXT');
+ensureColumn('vouchers', 'used_by', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
+
+const hadAvatarColumn = db.prepare('PRAGMA table_info(users)').all().some((column) => column.name === 'avatar');
+ensureColumn('users', 'username', 'TEXT');
+ensureColumn('users', 'avatar', "TEXT NOT NULL DEFAULT 'knight'");
+if (!hadAvatarColumn) {
+  const assignAvatar = db.prepare('UPDATE users SET avatar = ? WHERE id = ?');
+  for (const member of db.prepare('SELECT id FROM users').all()) assignAvatar.run(defaultAvatar(member.id), member.id);
+}
+
+// Avatars retired in the PS5-lineup refresh fall back to a current one.
+const setAvatar = db.prepare('UPDATE users SET avatar = ? WHERE id = ?');
+for (const member of db.prepare('SELECT id, avatar FROM users').all()) {
+  if (!AVATARS.includes(member.avatar)) setAvatar.run(defaultAvatar(member.id), member.id);
+}
+
+const usersNeedingIdentity = db.prepare("SELECT id, name, username, avatar FROM users WHERE username IS NULL OR username = '' OR avatar IS NULL OR avatar = ''").all();
+for (const member of usersNeedingIdentity) {
+  const username = member.username || uniqueUsername('', member.name);
+  const avatar = member.avatar || defaultAvatar(member.id);
+  db.prepare('UPDATE users SET username = ?, avatar = ? WHERE id = ?').run(username, avatar, member.id);
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE)');
+
+function newReferralCode() {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const code = `QG${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    if (!db.prepare('SELECT 1 FROM users WHERE referral_code = ? COLLATE NOCASE').get(code)) return code;
+  }
+  throw fail(500, 'Could not create a referral code.');
+}
+
+const missingReferralCodes = db.prepare("SELECT id FROM users WHERE referral_code IS NULL OR referral_code = ''").all();
+const setReferralCode = db.prepare('UPDATE users SET referral_code = ? WHERE id = ?');
+for (const member of missingReferralCodes) setReferralCode.run(newReferralCode(), member.id);
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code COLLATE NOCASE)');
+
+function normalizeReferralCode(value) {
+  return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
+}
+
+function expireReferralCoupons() {
+  db.prepare(`
+    UPDATE referral_coupons SET status = 'Expired'
+    WHERE status = 'Open' AND expires_at IS NOT NULL AND expires_at <= ?
+  `).run(nowStamp());
+}
+
+function memberCoupons(userId) {
+  expireReferralCoupons();
+  return db.prepare(`
+    SELECT * FROM referral_coupons WHERE user_id = ?
+    ORDER BY CASE status WHEN 'Open' THEN 0 WHEN 'Reserved' THEN 1 WHEN 'Used' THEN 2 ELSE 3 END, created_at DESC
+  `).all(userId);
+}
+
+function referralProgress(qualified) {
+  return REFERRAL_MILESTONES.map((milestone) => ({
+    ...milestone,
+    earned: qualified >= milestone.count,
+    remaining: Math.max(0, milestone.count - qualified)
+  }));
+}
+
+function referralSummary(userId) {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!user) throw fail(404, 'Member not found.');
+  const referrer = user.referred_by
+    ? db.prepare('SELECT name, username, referral_code FROM users WHERE id = ?').get(user.referred_by)
+    : null;
+  const qualified = db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Qualified'`).get(user.id).n;
+  const pending = db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Pending'`).get(user.id).n;
+  const referred = db.prepare(`
+    SELECT r.status, r.created_at, r.qualified_at, u.name, u.username, u.member_id
+    FROM referrals r JOIN users u ON u.id = r.referred_id
+    WHERE r.referrer_id = ?
+    ORDER BY r.created_at DESC LIMIT 24
+  `).all(user.id);
+  const milestones = referralProgress(qualified);
+  const next = milestones.find((milestone) => !milestone.earned) || null;
+  const bookingCount = db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?').get(user.id).n;
+  return {
+    code: user.referral_code,
+    qualified,
+    pending,
+    milestones,
+    next,
+    referred_by: referrer ? { name: referrer.name, username: referrer.username, code: referrer.referral_code } : null,
+    can_apply: !referrer && bookingCount === 0,
+    bookings: bookingCount,
+    referred,
+    coupons: memberCoupons(user.id)
+  };
+}
+
+function applyReferralCode(userId, rawCode) {
+  const code = normalizeReferralCode(rawCode);
+  if (!code) throw fail(400, 'Enter a referral code.');
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!user) throw fail(404, 'Member not found.');
+  if (user.referred_by) throw fail(409, 'A referral code is already linked to this account.');
+  const referrer = db.prepare("SELECT * FROM users WHERE referral_code = ? COLLATE NOCASE").get(code);
+  if (!referrer || referrer.id === user.id) throw fail(404, 'That referral code was not found.');
+  const bookings = db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?').get(user.id).n;
+  if (bookings > 0) throw fail(409, 'Invite codes close after your first booking. Message us if you think yours was missed.');
+  db.exec('BEGIN');
+  try {
+    const timestamp = nowStamp();
+    db.prepare(`
+      INSERT INTO referrals (id, referrer_id, referred_id, status, created_at)
+      VALUES (?, ?, ?, 'Pending', ?)
+    `).run(nid('ref'), referrer.id, user.id, timestamp);
+    db.prepare('UPDATE users SET referred_by = ? WHERE id = ?').run(referrer.id, user.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
+    if (String(error.message).includes('UNIQUE')) throw fail(409, 'A referral code is already linked to this account.');
+    throw error;
+  }
+  return referralSummary(user.id);
+}
+
+function queueNotification({ userId, bookingId = null, template, message, phone = null }) {
+  if (!userId || !message) return null;
+  const member = db.prepare('SELECT phone FROM users WHERE id = ?').get(userId);
+  const id = nid('ntf');
+  db.prepare(`
+    INSERT INTO notifications (id, user_id, booking_id, channel, template, phone, message, status, created_at)
+    VALUES (?, ?, ?, 'whatsapp', ?, ?, ?, 'Queued', ?)
+  `).run(id, userId, bookingId, template, phone || member?.phone || null, message, nowStamp());
+  return db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
+}
+
+function memberNotifications(userId) {
+  return db.prepare(`
+    SELECT id, template, phone, message, status, created_at, sent_at
+    FROM notifications WHERE user_id = ?
+    ORDER BY created_at DESC LIMIT 40
+  `).all(userId);
+}
+
+function listNotifications({ status = 'Queued', limit = 80 } = {}) {
+  const where = ['Queued', 'Sent', 'Cancelled'].includes(status) ? 'WHERE n.status = ?' : '';
+  const params = where ? [status] : [];
+  return db.prepare(`
+    SELECT n.*, u.name AS member_name, u.member_id, u.username,
+      b.booking_reference, b.booking_date, b.start_time, b.hardware_name, b.final_amount
+    FROM notifications n
+    LEFT JOIN users u ON u.id = n.user_id
+    LEFT JOIN bookings b ON b.id = n.booking_id
+    ${where}
+    ORDER BY n.created_at DESC LIMIT ?
+  `).all(...params, limit);
+}
+
+function notificationCounts() {
+  const rows = db.prepare('SELECT status, COUNT(*) AS count FROM notifications GROUP BY status').all();
+  return Object.fromEntries(rows.map((row) => [String(row.status).toLowerCase(), row.count]));
+}
+
+function markNotificationSent(id, staffUserId) {
+  const note = db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
+  if (!note) throw fail(404, 'Notification not found.');
+  const result = db.prepare(`
+    UPDATE notifications SET status = 'Sent', sent_at = ?, sent_by = ?
+    WHERE id = ? AND status = 'Queued'
+  `).run(nowStamp(), staffUserId, note.id);
+  if (result.changes !== 1) throw fail(409, 'That notification was already handled.');
+  return db.prepare('SELECT * FROM notifications WHERE id = ?').get(note.id);
+}
+
+const REVIEW_URL = 'https://www.google.com/maps/search/?api=1&query=Quantum%20Galaxy%2C%20Nadakkapadam%2C%20Changanassery%2C%20Kerala%20686536';
+
+function bookingStartMs(date, time) {
+  return Date.parse(`${date}T${time}:00+05:30`);
+}
+
+function alreadyNotified(bookingId, template) {
+  return Boolean(db.prepare('SELECT 1 FROM notifications WHERE booking_id = ? AND template = ?').get(bookingId, template));
+}
+
+// Reminder + follow-up pass. Safe to run on every request: every message is
+// keyed to its booking and template, so it is sent at most once.
+function dispatchDueNotifications() {
+  const now = Date.now();
+  const horizon = now + 3 * 60 * 60 * 1000;
+  const today = todayISO();
+  const bookings = db.prepare(`
+    SELECT * FROM bookings
+    WHERE status IN ('Confirmed', 'Checked-in', 'Completed')
+      AND booking_date BETWEEN ? AND ?
+    ORDER BY booking_date, start_time
+  `).all(shiftDate(-1), shiftDate(1));
+  let queued = 0;
+  for (const booking of bookings) {
+    const start = bookingStartMs(booking.booking_date, booking.start_time);
+    if (!Number.isFinite(start)) continue;
+    const end = start + booking.duration_hours * 60 * 60 * 1000;
+    if (now < start && start <= horizon && start - now > 30 * 60 * 1000
+      && ['Confirmed', 'Checked-in'].includes(booking.status)
+      && !alreadyNotified(booking.id, 'booking_reminder')) {
+      const member = db.prepare('SELECT name FROM users WHERE id = ?').get(booking.user_id);
+      const first = String(member?.name || 'there').split(' ')[0];
+      queueNotification({
+        userId: booking.user_id,
+        bookingId: booking.id,
+        template: 'booking_reminder',
+        message: `Quantum Galaxy: ${first}, your room is booked ${booking.booking_date === today ? 'today' : `on ${booking.booking_date}`} at ${time12(booking.start_time)} for ${booking.duration_hours}h. Ref ${booking.booking_reference}. We are at Nadakkapadam, Changanassery — come ten minutes early. Need to move it? Reply here.`
+      });
+      queued += 1;
+    }
+    if (now > end + 15 * 60 * 1000
+      && ['Checked-in', 'Completed'].includes(booking.status)
+      && !alreadyNotified(booking.id, 'session_followup')) {
+      const points = booking.points_awarded ? booking.points_earned : 0;
+      queueNotification({
+        userId: booking.user_id,
+        bookingId: booking.id,
+        template: 'session_followup',
+        message: `Quantum Galaxy: thanks for playing.${points ? ` +${points} points are on your pass.` : ''} How was the room? A quick Google review helps the next group find us: ${REVIEW_URL}`
+      });
+      queued += 1;
+    }
+  }
+  return queued;
+}
+
+function whatsappDeliveryConfigured() {
+  return Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+}
+
+// With WhatsApp Cloud API credentials set, queued messages leave the outbox on
+// their own. Without them the staff desk keeps sending them by hand.
+async function flushQueuedNotifications(limit = 25) {
+  if (!whatsappDeliveryConfigured()) return 0;
+  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const rows = db.prepare(`
+    SELECT * FROM notifications WHERE status = 'Queued' AND phone IS NOT NULL
+    ORDER BY created_at LIMIT ?
+  `).all(limit);
+  let sent = 0;
+  for (const row of rows) {
+    const to = String(row.phone).replace(/\D/g, '');
+    if (to.length < 10) continue;
+    try {
+      const response = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: row.message } }),
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!response.ok) continue;
+      db.prepare(`UPDATE notifications SET status = 'Sent', sent_at = ? WHERE id = ? AND status = 'Queued'`)
+        .run(nowStamp(), row.id);
+      sent += 1;
+    } catch (error) {
+      break;
+    }
+  }
+  return sent;
+}
+
+function openTonight() {
+  const date = todayISO();
+  const slots = availability({ date, hardwareId: 'ps5', durationMinutes: 60 })
+    .slots.filter((slot) => slot.open)
+    .map((slot) => slot.time);
+  return { date, closes_at: '00:00', slots };
+}
+
+function qualifyReferral(referredUserId, bookingId) {
+  const referral = db.prepare(`
+    SELECT * FROM referrals WHERE referred_id = ? AND status = 'Pending'
+  `).get(referredUserId);
+  if (!referral) return null;
+  const timestamp = nowStamp();
+  db.prepare(`
+    UPDATE referrals SET status = 'Qualified', booking_id = ?, qualified_at = ? WHERE id = ?
+  `).run(bookingId, timestamp, referral.id);
+  const qualified = db.prepare(`
+    SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Qualified'
+  `).get(referral.referrer_id).n;
+  const referrer = db.prepare('SELECT * FROM users WHERE id = ?').get(referral.referrer_id);
+  const awarded = [];
+  if (referrer) {
+    for (const milestone of REFERRAL_MILESTONES) {
+      if (qualified < milestone.count) continue;
+      if (db.prepare('SELECT 1 FROM referral_coupons WHERE user_id = ? AND milestone = ?').get(referrer.id, milestone.count)) continue;
+      const couponId = nid('cpn');
+      db.prepare(`
+        INSERT INTO referral_coupons (id, user_id, milestone, label, amount, status, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?, 'Open', ?, ?)
+      `).run(couponId, referrer.id, milestone.count, milestone.label, milestone.amount, `${shiftDate(180)} 23:59`, timestamp);
+      const tierPoints = referrer.tier_points + milestone.points;
+      db.prepare(`
+        UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ?, referral_milestone = ?
+        WHERE id = ?
+      `).run(milestone.points, tierPoints, computeTier(tierPoints), Math.max(referrer.referral_milestone, milestone.count), referrer.id);
+      db.prepare(`
+        INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, type, reason, created_at)
+        VALUES (?, ?, NULL, ?, ?, 'referral', ?, ?)
+      `).run(nid('tx'), referrer.id, milestone.points, milestone.points, `${milestone.count} successful referrals`, timestamp);
+      queueNotification({
+        userId: referrer.id,
+        template: 'referral_reward',
+        message: `Quantum Galaxy: ${milestone.count} successful referrals. ${milestone.label} (+${milestone.points} points) is now in your pass. Use it on your next booking whenever you like.`
+      });
+      awarded.push(milestone);
+      referrer.loyalty_points += milestone.points;
+      referrer.tier_points = tierPoints;
+      referrer.referral_milestone = milestone.count;
+    }
+    queueNotification({
+      userId: referrer.id,
+      template: 'referral_qualified',
+      message: `Quantum Galaxy: your referral just completed a paid session. Successful referrals: ${qualified}. Keep going — rewards unlock at 6 and 12.`
+    });
+  }
+  queueNotification({
+    userId: referredUserId,
+    template: 'referral_welcome',
+    message: 'Quantum Galaxy: thanks for coming in. Your first paid session is on record and your pass points are in. See you next time.'
+  });
+  return { qualified, awarded };
+}
+
+function joinWaitlist(user, input) {
+  const hardwareId = String(input.hardware_id || 'ps5');
+  if (!HARDWARE[hardwareId]) throw fail(400, 'Choose a session.');
+  if (hardwareId !== 'ps5') throw fail(400, 'VR is added to a PS5 booking. Join the waitlist for the room instead.');
+  const date = String(input.booking_date || '');
+  if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
+  const today = todayISO();
+  if (date < today) throw fail(400, 'That date has already passed.');
+  if (date > shiftDate(180)) throw fail(400, 'Reservations open 180 days ahead.');
+  const durationMinutes = Number(input.duration_minutes || (hardwareId === 'vr' ? 20 : 60));
+  if (!validDurationMinutes(hardwareId, durationMinutes)) throw fail(400, 'Choose a valid session length.');
+  const startTime = String(input.start_time || '');
+  if (startTime && !slotStarts(durationMinutes, hardwareId).includes(startTime)) throw fail(400, 'Choose a valid start time.');
+  expireWaitlistOffers();
+  const existing = db.prepare(`
+    SELECT * FROM waitlist
+    WHERE user_id = ? AND booking_date = ? AND status IN ('Waiting', 'Offered')
+  `).get(user.id, date);
+  if (existing) return { entry: existing, already: true };
+  const open = availability({ date, hardwareId, durationMinutes }).slots.filter((slot) => (
+    slot.open && (!startTime || slot.time === startTime)
+  ));
+  if (open.length) {
+    throw fail(409, startTime
+      ? 'That time is still free. Book it instead of waiting.'
+      : 'That night still has open times. Book a slot instead.');
+  }
+  const entry = {
+    id: nid('wat'),
+    user_id: user.id,
+    booking_date: date,
+    hardware_id: hardwareId,
+    duration_minutes: durationMinutes,
+    start_time: startTime || null,
+    note: String(input.note || '').trim().slice(0, 160) || null,
+    status: 'Waiting',
+    offered_at: null,
+    expires_at: null,
+    created_at: nowStamp()
+  };
+  db.prepare(`
+    INSERT INTO waitlist (id, user_id, booking_date, hardware_id, duration_minutes, start_time, note, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'Waiting', ?)
+  `).run(entry.id, entry.user_id, entry.booking_date, entry.hardware_id, entry.duration_minutes, entry.start_time, entry.note, entry.created_at);
+  return { entry, already: false };
+}
+
+function expireWaitlistOffers() {
+  db.prepare(`
+    UPDATE waitlist SET status = 'Expired'
+    WHERE status = 'Offered' AND expires_at IS NOT NULL AND expires_at <= ?
+  `).run(nowStamp());
+}
+
+function listWaitlist(userId) {
+  expireWaitlistOffers();
+  return db.prepare(`
+    SELECT * FROM waitlist WHERE user_id = ? AND status IN ('Waiting', 'Offered')
+    ORDER BY booking_date, hardware_id
+  `).all(userId);
+}
+
+function leaveWaitlist(userId, id) {
+  const entry = db.prepare('SELECT * FROM waitlist WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!entry) throw fail(404, 'Waitlist entry not found.');
+  if (!['Waiting', 'Offered'].includes(entry.status)) throw fail(400, 'That waitlist entry is already closed.');
+  db.prepare(`UPDATE waitlist SET status = 'Cancelled' WHERE id = ?`).run(entry.id);
+  return { ok: true };
+}
+
+function offerWaitlist(date, freedTime) {
+  expireWaitlistOffers();
+  const entries = db.prepare(`
+    SELECT w.*, u.name, u.phone FROM waitlist w JOIN users u ON u.id = w.user_id
+    WHERE w.booking_date = ? AND w.status = 'Waiting'
+    ORDER BY w.created_at
+  `).all(date);
+  const expiry = nowStamp(new Date(Date.now() + 2 * 60 * 60 * 1000));
+  for (const entry of entries) {
+    db.prepare(`
+      UPDATE waitlist SET status = 'Offered', offered_at = ?, expires_at = ? WHERE id = ?
+    `).run(nowStamp(), expiry, entry.id);
+    queueNotification({
+      userId: entry.user_id,
+      template: 'waitlist_opened',
+      message: `Quantum Galaxy: the room just opened on ${date} at ${time12(freedTime)}. It is yours for the next 2 hours — open your player hub and book it.`
+    });
+  }
+  return entries.length;
+}
+
+const insertTournamentSeed = db.prepare(`
+  INSERT OR IGNORE INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order, station, match_minutes)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, 'PS5-01', 20)
+`);
+for (const tournament of TOURNAMENT_SEEDS) {
+  insertTournamentSeed.run(
+    tournament.id, tournament.title, tournament.game, tournament.format, tournament.starts_at,
+    tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.sort
+  );
+}
+
+// Bring the three launch cups in line with the single-station monthly format once,
+// without overwriting any cup the desk creates or edits later.
+if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_seed_v2'").get()) {
+  const normalizeSeed = db.prepare(`
+    UPDATE tournaments
+    SET title = ?, game = ?, format = ?, starts_at = ?, entry_fee = ?, prize = ?, capacity = ?,
+      station = 'PS5-01', match_minutes = 20, accent = ?
+    WHERE id = ? AND status = 'Open'
+  `);
+  for (const tournament of TOURNAMENT_SEEDS) {
+    normalizeSeed.run(
+      tournament.title, tournament.game, tournament.format, tournament.starts_at,
+      tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.id
+    );
+  }
+  db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_seed_v2', 'done')").run();
+}
+
+// Carry any registration made before the bracket system existed into the new table.
+if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_registrations_v1'").get()) {
+  db.prepare(`
+    INSERT OR IGNORE INTO tournament_registrations (id, tournament_id, user_id, status, checked_in, created_at, approved_at)
+    SELECT 'reg_' || lower(hex(randomblob(6))), tournament_id, user_id, 'Approved', 1, created_at, created_at
+    FROM tournament_entries
+  `).run();
+  db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_registrations_v1', 'done')").run();
+}
+
+const insertRewardSeed = db.prepare(`
+  INSERT OR IGNORE INTO loyalty_rewards (id, label, cost, details, active, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+`);
+for (const reward of REWARD_SEEDS) {
+  const timestamp = nowStamp();
+  insertRewardSeed.run(reward.id, reward.label, reward.cost, reward.details, reward.active, timestamp, timestamp);
+}
+
+db.prepare(`
+  UPDATE vouchers
+  SET reward_id = (SELECT id FROM loyalty_rewards WHERE loyalty_rewards.label = vouchers.label LIMIT 1)
+  WHERE reward_id IS NULL
+`).run();
+
+function newVoucherCode() {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const code = `QG-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    if (!db.prepare('SELECT 1 FROM vouchers WHERE code = ?').get(code)) return code;
+  }
+  throw fail(500, 'Could not create a unique reward code.');
+}
+
+const missingVoucherCodes = db.prepare("SELECT id FROM vouchers WHERE code IS NULL OR code = ''").all();
+const setVoucherCode = db.prepare('UPDATE vouchers SET code = ? WHERE id = ?');
+for (const voucher of missingVoucherCodes) setVoucherCode.run(newVoucherCode(), voucher.id);
+
+db.prepare(`
+  UPDATE vouchers
+  SET expires_at = strftime('%Y-%m-%d %H:%M', created_at, '+90 days')
+  WHERE expires_at IS NULL AND created_at IS NOT NULL
+`).run();
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_vouchers_code ON vouchers(code);
+  INSERT OR IGNORE INTO reward_claims (user_id, reward_id, voucher_id, claimed_at)
+  SELECT user_id, reward_id, id, created_at
+  FROM vouchers
+  WHERE reward_id IS NOT NULL
+  ORDER BY created_at
+`);
+db.prepare(`
+  UPDATE vouchers SET status = 'Expired'
+  WHERE status = 'Open' AND expires_at IS NOT NULL AND expires_at <= ?
+`).run(nowStamp());
+db.exec('CREATE INDEX IF NOT EXISTS idx_vouchers_status_expiry ON vouchers(status, expires_at)');
+
+function expireOpenVouchers() {
+  db.prepare(`
+    UPDATE vouchers SET status = 'Expired'
+    WHERE status = 'Open' AND expires_at IS NOT NULL AND expires_at <= ?
+  `).run(nowStamp());
+}
+
+function listRewards(activeOnly = true) {
+  const where = activeOnly ? 'WHERE r.active = 1' : '';
+  return db.prepare(`
+    SELECT r.*, creator.name AS created_by_name, editor.name AS updated_by_name
+    FROM loyalty_rewards r
+    LEFT JOIN users creator ON creator.id = r.created_by
+    LEFT JOIN users editor ON editor.id = r.updated_by
+    ${where}
+    ORDER BY r.cost, r.label
+  `).all();
+}
+
+function memberRewards(userId) {
+  return db.prepare(`
+    SELECT r.*, CASE WHEN c.reward_id IS NULL THEN 0 ELSE 1 END AS claimed
+    FROM loyalty_rewards r
+    LEFT JOIN reward_claims c ON c.reward_id = r.id AND c.user_id = ?
+    WHERE r.active = 1
+    ORDER BY r.cost, r.label
+  `).all(userId);
+}
+
+function saveReward(input, actorUserId) {
+  const id = String(input.id || '').trim();
+  const label = String(input.label || '').trim();
+  const details = String(input.details || '').trim();
+  const cost = Number(input.cost);
+  const active = input.active ? 1 : 0;
+  if (label.length < 2 || label.length > 100) throw fail(400, 'Reward name must be 2 to 100 characters.');
+  if (!Number.isInteger(cost) || cost < 1 || cost > 1000000) throw fail(400, 'Reward cost must be 1 to 1,000,000 points.');
+  if (details.length < 8 || details.length > 400) throw fail(400, 'Reward details must be 8 to 400 characters.');
+
+  const existing = id ? db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id) : null;
+  if (id && !existing) throw fail(404, 'Reward not found.');
+  if (active && !existing?.active && db.prepare('SELECT COUNT(*) AS count FROM loyalty_rewards WHERE active = 1').get().count >= 3) {
+    throw fail(409, 'Only three rewards can be active at a time.');
+  }
+  const timestamp = nowStamp();
+  if (existing) {
+    db.prepare(`
+      UPDATE loyalty_rewards
+      SET label = ?, cost = ?, details = ?, active = ?, updated_by = ?, updated_at = ?
+      WHERE id = ?
+    `).run(label, cost, details, active, actorUserId, timestamp, id);
+    return db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id);
+  }
+
+  const rewardId = nid('rw');
+  db.prepare(`
+    INSERT INTO loyalty_rewards (id, label, cost, details, active, created_by, updated_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(rewardId, label, cost, details, active, actorUserId, actorUserId, timestamp, timestamp);
+  return db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(rewardId);
+}
 
 function physicalStations() {
   const seen = new Set();
@@ -228,6 +881,15 @@ function physicalStations() {
   });
 }
 
+// There is one room. Any live booking in it blocks every mode, so both the PS5
+// and the VR view read from the same set of reservations.
+function roomBookingsOn(date) {
+  return db.prepare(`
+    SELECT * FROM bookings
+    WHERE booking_date = ? AND status IN ('Confirmed', 'Checked-in')
+  `).all(date);
+}
+
 function bookableStations(hardwareId) {
   return physicalStations().filter((station) => (
     hardwareOfStation(station) === hardwareId
@@ -236,10 +898,10 @@ function bookableStations(hardwareId) {
   ));
 }
 
-function slotStarts(durationMinutes, hardwareId, channel = 'lounge') {
+function slotStarts(durationMinutes, hardwareId) {
   const starts = [];
   const stepMinutes = hardwareId === 'vr' ? 20 : 60;
-  const openingMinute = channel === 'gta6' ? 10 * 60 : 16 * 60;
+  const openingMinute = 16 * 60;
   for (let minute = openingMinute; minute + durationMinutes <= 24 * 60; minute += stepMinutes) {
     starts.push(`${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`);
   }
@@ -253,10 +915,7 @@ function refreshStations() {
   const update = db.prepare('UPDATE stations SET status = ?, active_booking_ref = ? WHERE id = ?');
   for (const station of stations) {
     if (station.status === 'Maintenance' || station.status === 'Cleaning') continue;
-    const live = db.prepare(`
-      SELECT * FROM bookings
-      WHERE hardware_id = ? AND booking_date = ? AND status IN ('Pending Approval', 'Confirmed', 'Checked-in')
-    `).all(hardwareOfStation(station), today).find((booking) => {
+    const live = roomBookingsOn(today).find((booking) => {
       const start = toMinutes(booking.start_time);
       return now >= start && now < start + booking.duration_hours * 60;
     });
@@ -265,81 +924,80 @@ function refreshStations() {
   }
 }
 
-function validDurationMinutes(hardwareId, durationMinutes, channel = 'lounge') {
+function validDurationMinutes(hardwareId, durationMinutes) {
   if (!Number.isInteger(durationMinutes)) return false;
   if (hardwareId === 'ps5') {
-    const maxMinutes = channel === 'gta6' ? 540 : 480;
-    return durationMinutes >= 60 && durationMinutes <= maxMinutes && durationMinutes % 60 === 0;
+    return durationMinutes >= 60 && durationMinutes <= 480 && durationMinutes % 60 === 0;
   }
   if (hardwareId === 'vr') return durationMinutes >= 20 && durationMinutes <= 240 && durationMinutes % 20 === 0;
   return false;
 }
 
-function availability({ date, hardwareId, durationMinutes, channel }) {
+function availability({ date, hardwareId, durationMinutes }) {
   if (!HARDWARE[hardwareId]) throw fail(400, 'Choose a suite.');
   const minutes = Number(durationMinutes);
-  const lane = channel === 'gta6' ? 'gta6' : 'lounge';
-  if (!validDurationMinutes(hardwareId, minutes, lane)) throw fail(400, 'Choose a valid session length.');
+  if (!validDurationMinutes(hardwareId, minutes)) throw fail(400, 'Choose a valid session length.');
   if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
-  if (lane === 'gta6' && hardwareId !== 'ps5') throw fail(400, 'GTA VI pre-booking is for the PS5 setup.');
   const today = todayISO();
-  if (lane === 'gta6' && date < (today > GTA6_EVENT_DATE ? today : GTA6_EVENT_DATE)) {
-    throw fail(400, 'GTA VI dates start on 19 November 2026.');
-  }
-  if (lane === 'gta6' && date > shiftDate(180)) throw fail(400, 'GTA VI reservations open 180 days ahead.');
   const stations = bookableStations(hardwareId);
-  const bookings = db.prepare(`
-    SELECT * FROM bookings
-    WHERE booking_date = ? AND hardware_id = ? AND status IN ('Pending Approval', 'Confirmed', 'Checked-in')
-  `).all(date, hardwareId);
+  const bookings = roomBookingsOn(date);
   const now = nowMinutes();
-  const slots = slotStarts(minutes, hardwareId, lane).filter((time) => {
+  const slots = slotStarts(minutes, hardwareId).filter((time) => {
     if (date < today) return false;
     if (date === today && toMinutes(time) + minutes <= now) return false;
     return true;
   }).map((time) => {
-    const blockedReason = lane === 'gta6' ? gta6BlockedReason(date, time, minutes) : '';
     const reserved = bookings.some((booking) => (
       overlaps(time, minutes / 60, booking.start_time, booking.duration_hours)
     ));
     const past = date < today || (date === today && toMinutes(time) + minutes <= now);
-    const reason = blockedReason || (reserved ? 'Reserved' : stations.length === 0 ? 'Unavailable' : past ? 'Unavailable' : 'Available');
+    const reason = reserved ? 'Reserved' : stations.length === 0 ? 'Unavailable' : past ? 'Unavailable' : 'Available';
     const open = reason === 'Available' ? 1 : 0;
     return { time, open, capacity: stations.length > 0 ? 1 : 0, reason };
   });
-  return { date, hardware: hardwareId, duration_minutes: minutes, channel: lane, capacity: stations.length > 0 ? 1 : 0, slots };
+  return { date, hardware: hardwareId, duration_minutes: minutes, capacity: stations.length > 0 ? 1 : 0, slots };
 }
 
 function priceBooking(user, input) {
-  const hardware = HARDWARE[input.hardware_id];
+  const hardwareId = String(input.hardware_id || 'ps5');
+  const hardware = HARDWARE[hardwareId];
   if (!hardware) throw fail(400, 'Choose a suite.');
-  const channel = input.channel === 'gta6' ? 'gta6' : 'lounge';
-  if (channel === 'gta6' && input.hardware_id !== 'ps5') throw fail(400, 'GTA VI pre-booking is for the PS5 setup.');
+  if (hardwareId !== 'ps5') throw fail(400, 'VR is added to a PS5 booking. Choose the PS5 session and add VR turns.');
   const durationMinutes = Number(input.duration_minutes || Number(input.duration_hours) * 60);
-  if (!validDurationMinutes(input.hardware_id, durationMinutes, channel)) throw fail(400, 'Choose a valid session length.');
+  if (!validDurationMinutes(hardwareId, durationMinutes)) throw fail(400, 'Choose a valid session length.');
   const duration = durationMinutes / 60;
-  const playerCount = input.hardware_id === 'ps5' ? Number(input.player_count || 1) : 1;
-  if (input.hardware_id === 'ps5' && (!Number.isInteger(playerCount) || playerCount < 1 || playerCount > 4)) {
+  const playerCount = Number(input.player_count || 1);
+  if (!Number.isInteger(playerCount) || playerCount < 1 || playerCount > 4) {
     throw fail(400, 'Choose between 1 and 4 players.');
   }
-  const sessionType = channel === 'gta6'
-    ? `GTA VI pre-booking · ${playerCount} player${playerCount === 1 ? '' : 's'}`
-    : input.hardware_id === 'ps5'
-      ? `${playerCount} player${playerCount === 1 ? '' : 's'}`
-      : 'VR session';
-  const subtotal = channel === 'gta6'
-    ? PRICING.gta6PerHour * duration
-    : input.hardware_id === 'ps5'
-      ? PRICING.ps5PerHourByPlayers[playerCount] * duration
-      : (durationMinutes / 20) * PRICING.vrPer20Minutes;
-  const tierDiscount = channel === 'gta6' ? 0 : Math.round(subtotal * tierRate(user.membership_tier));
+  const vrTurns = Number(input.vr_turns || 0);
+  if (!Number.isInteger(vrTurns) || vrTurns < 0 || vrTurns > PRICING.vr.maxTurns) {
+    throw fail(400, `Add between 0 and ${PRICING.vr.maxTurns} VR turns.`);
+  }
+  if (vrTurns * PRICING.vr.turnMinutes > durationMinutes) throw fail(400, 'VR turns must fit inside the session.');
+  const ps5Amount = PRICING.ps5PerHourByPlayers[playerCount] * duration;
+  const vrAmount = vrTurns * PRICING.vr.perTurn;
+  const sessionType = `${playerCount} player${playerCount === 1 ? '' : 's'}`
+    + (vrTurns ? ` + ${vrTurns} VR turn${vrTurns === 1 ? '' : 's'}` : '');
+  const subtotal = ps5Amount + vrAmount;
+  const tierDiscount = Math.round(subtotal * tierRate(user.membership_tier));
   const requestedCode = String(input.promo_code || '').trim().toUpperCase();
-  if (requestedCode && channel === 'gta6') throw fail(400, 'Promo codes cannot be used for GTA VI pre-bookings.');
+  const requestedCouponId = String(input.referral_coupon_id || '').trim();
+  if (requestedCode && requestedCouponId) throw fail(400, 'Use one coupon per booking. Remove the promo code or the referral coupon.');
   let promo = null;
   if (requestedCode) {
     promo = db.prepare('SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE AND active = 1').get(requestedCode);
     if (!promo) throw fail(400, 'That promo code is not available.');
     if (promo.uses_count >= promo.max_uses) throw fail(409, 'That promo code has reached its usage limit.');
+  }
+  let coupon = null;
+  if (requestedCouponId) {
+    expireReferralCoupons();
+    coupon = db.prepare('SELECT * FROM referral_coupons WHERE id = ? AND user_id = ?').get(requestedCouponId, user.id);
+    if (!coupon || coupon.status !== 'Open') throw fail(400, 'That referral coupon is not available.');
+    if (subtotal - tierDiscount <= coupon.amount) {
+      throw fail(400, `This coupon needs a booking above ₹${coupon.amount}. Extend the session or use it on another night.`);
+    }
   }
   const promoDiscount = promo
     ? Math.min(
@@ -349,16 +1007,21 @@ function priceBooking(user, input) {
         : promo.discount_value
     )
     : 0;
-  const discount = tierDiscount + promoDiscount;
+  const couponDiscount = coupon ? coupon.amount : 0;
+  const discount = tierDiscount + promoDiscount + couponDiscount;
   return {
     hardware,
     sessionType,
     duration,
     durationMinutes,
-    channel,
+    vrTurns,
+    vrAmount,
     promoId: promo?.id || null,
     promoCode: promo?.code || '',
     promoDiscount,
+    couponId: coupon?.id || null,
+    couponLabel: coupon?.label || '',
+    couponDiscount,
     subtotal,
     tierDiscount,
     discount,
@@ -369,28 +1032,24 @@ function priceBooking(user, input) {
 
 function quote(user, input) {
   const priced = priceBooking(user, input);
-  const { hardware, channel, durationMinutes, duration } = priced;
+  const { durationMinutes } = priced;
   const date = input.booking_date;
   if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
   const today = todayISO();
-  if (channel === 'gta6' && date < (today > GTA6_EVENT_DATE ? today : GTA6_EVENT_DATE)) {
-    throw fail(400, 'GTA VI dates start on 19 November 2026.');
-  }
   if (date < today) throw fail(400, 'That date has already passed.');
   if (date > shiftDate(180)) throw fail(400, 'Reservations open 180 days ahead.');
   const start = input.start_time;
-  const offered = slotStarts(durationMinutes, input.hardware_id, channel);
+  const offered = slotStarts(durationMinutes, priced.hardware.id);
   if (!offered.includes(start)) throw fail(400, 'That time is outside the hours for this booking.');
-  if (channel === 'gta6') {
-    const blockedReason = gta6BlockedReason(date, start, durationMinutes);
-    if (blockedReason) throw fail(409, `That GTA VI time is blocked for the scheduled ${blockedReason.toLowerCase()}.`);
-  }
   if (date === today && toMinutes(start) + durationMinutes <= nowMinutes()) throw fail(400, 'That session has already ended.');
   return { ...priced, date, start };
 }
 
+const BOOKING_CHANNELS = ['website', 'whatsapp', 'lounge'];
+
 function createBooking(user, input) {
   const priced = quote(user, input);
+  const channel = BOOKING_CHANNELS.includes(input.channel) ? input.channel : 'lounge';
   db.exec('BEGIN');
   let booking;
   try {
@@ -403,19 +1062,16 @@ function createBooking(user, input) {
       if (applied.changes !== 1) throw fail(409, 'That promo code has reached its usage limit.');
     }
     const stations = bookableStations(priced.hardware.id);
-    const bookings = db.prepare(`
-      SELECT * FROM bookings
-      WHERE booking_date = ? AND hardware_id = ? AND status IN ('Pending Approval', 'Confirmed', 'Checked-in')
-    `).all(priced.date, priced.hardware.id);
+    const bookings = roomBookingsOn(priced.date);
     const station = stations.find((candidate) => !bookings.some((booking) => (
       overlaps(priced.start, priced.duration, booking.start_time, booking.duration_hours)
     )));
     if (!station) {
-      throw fail(409, 'That hour is full. Pick another time.');
+      throw fail(409, 'The room is already booked at that time. Pick another slot.');
     }
     let reference = '';
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const candidate = `${priced.channel === 'gta6' ? 'BK-GTA-' : 'BK-QG-'}${crypto.randomInt(100000, 1000000)}`;
+      const candidate = `BK-QG-${crypto.randomInt(100000, 1000000)}`;
       const existing = db.prepare('SELECT 1 FROM bookings WHERE booking_reference = ?').get(candidate);
       if (!existing) {
         reference = candidate;
@@ -432,16 +1088,20 @@ function createBooking(user, input) {
       hardware_id: priced.hardware.id,
       hardware_name: priced.hardware.name,
       session_type: priced.sessionType,
+      vr_turns: priced.vrTurns,
+      vr_amount: priced.vrAmount,
       booking_date: priced.date,
       start_time: priced.start,
       duration_hours: priced.duration,
-      status: priced.channel === 'gta6' ? 'Pending Approval' : 'Confirmed',
+      status: 'Confirmed',
       booking_reference: reference,
-      channel: priced.channel,
+      channel,
       subtotal: priced.subtotal,
       discount_applied: priced.discount,
       promo_code: priced.promoCode || null,
       promo_discount: priced.promoDiscount,
+      referral_coupon_id: priced.couponId || null,
+      referral_discount: priced.couponDiscount,
       final_amount: priced.finalAmount,
       points_earned: priced.points,
       points_awarded: 0,
@@ -450,52 +1110,24 @@ function createBooking(user, input) {
     db.prepare(`
       INSERT INTO bookings (
         id, user_id, station_id, customer_name, customer_phone, hardware_id, hardware_name,
-        session_type, booking_date, start_time, duration_hours, status, booking_reference,
-        channel, subtotal, discount_applied, promo_code, promo_discount, final_amount,
-        points_earned, points_awarded, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        session_type, vr_turns, vr_amount, booking_date, start_time, duration_hours, status, booking_reference,
+        channel, subtotal, discount_applied, promo_code, promo_discount, referral_coupon_id,
+        referral_discount, final_amount, points_earned, points_awarded, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       booking.id, booking.user_id, booking.station_id, booking.customer_name, booking.customer_phone,
-      booking.hardware_id, booking.hardware_name, booking.session_type, booking.booking_date,
+      booking.hardware_id, booking.hardware_name, booking.session_type, booking.vr_turns, booking.vr_amount, booking.booking_date,
       booking.start_time, booking.duration_hours, booking.status, booking.booking_reference,
       booking.channel, booking.subtotal, booking.discount_applied, booking.promo_code,
-      booking.promo_discount, booking.final_amount,
-      booking.points_earned, booking.points_awarded, booking.created_at
+      booking.promo_discount, booking.referral_coupon_id, booking.referral_discount,
+      booking.final_amount, booking.points_earned, booking.points_awarded, booking.created_at
     );
-    db.exec('COMMIT');
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
-    throw error;
-  }
-  refreshStations();
-  return booking;
-}
-
-function setGta6Approval(id, decision) {
-  if (!['approve', 'reject'].includes(decision)) throw fail(400, 'Choose approve or reject.');
-  db.exec('BEGIN');
-  try {
-    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
-    if (!booking || booking.channel !== 'gta6') throw fail(404, 'GTA VI pre-booking not found.');
-    if (booking.status !== 'Pending Approval') throw fail(409, 'This pre-booking has already been reviewed.');
-    if (decision === 'approve') {
-      const station = bookableStations('ps5').find((candidate) => {
-        const conflicts = db.prepare(`
-          SELECT * FROM bookings
-          WHERE booking_date = ? AND hardware_id = ? AND id != ?
-            AND status IN ('Pending Approval', 'Confirmed', 'Checked-in')
-        `).all(booking.booking_date, 'ps5', booking.id);
-        return !conflicts.some((conflict) => overlaps(
-          booking.start_time,
-          booking.duration_hours,
-          conflict.start_time,
-          conflict.duration_hours
-        ));
-      });
-      if (!station) throw fail(409, 'The PS5 setup is no longer available for that time.');
-      db.prepare(`UPDATE bookings SET status = 'Confirmed', station_id = ? WHERE id = ?`).run(station.id, booking.id);
-    } else {
-      db.prepare(`UPDATE bookings SET status = 'Rejected' WHERE id = ?`).run(booking.id);
+    if (priced.couponId) {
+      const reserved = db.prepare(`
+        UPDATE referral_coupons SET status = 'Reserved', booking_id = ?
+        WHERE id = ? AND user_id = ? AND status = 'Open'
+      `).run(booking.id, priced.couponId, user.id);
+      if (reserved.changes !== 1) throw fail(409, 'That referral coupon was just used.');
     }
     db.exec('COMMIT');
   } catch (error) {
@@ -503,10 +1135,21 @@ function setGta6Approval(id, decision) {
     throw error;
   }
   refreshStations();
-  return db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  db.prepare(`
+    UPDATE waitlist SET status = 'Booked'
+    WHERE user_id = ? AND booking_date = ? AND hardware_id = ? AND status = 'Offered'
+  `).run(user.id, booking.booking_date, booking.hardware_id);
+  const first = String(user.name || 'there').split(' ')[0];
+  queueNotification({
+    userId: user.id,
+    bookingId: booking.id,
+    template: 'booking_confirmed',
+    message: `Quantum Galaxy: ${first}, your ${booking.hardware_name}${booking.vr_turns ? ` with ${booking.vr_turns} VR turn${booking.vr_turns === 1 ? '' : 's'}` : ''} is reserved for ${booking.booking_date} at ${time12(booking.start_time)} (${booking.duration_hours}h). Ref ${booking.booking_reference}. ₹${booking.final_amount} due at the lounge. Reply here to change it.`
+  });
+  return booking;
 }
 
-function setBookingStatus(id, status) {
+function setBookingStatus(id, status, actorUserId = null) {
   const allowed = ['Checked-in', 'Completed', 'Cancelled'];
   if (!allowed.includes(status)) throw fail(400, 'Unknown status.');
   db.exec('BEGIN');
@@ -537,14 +1180,16 @@ function setBookingStatus(id, status) {
         member.id
       );
       const addLedgerEntry = db.prepare(`
-        INSERT INTO loyalty_transactions (id, user_id, booking_id, points, type, reason, created_at)
-        VALUES (?, ?, ?, ?, 'earn', ?, ?)
+        INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, actor_user_id, type, reason, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'earn', ?, ?)
       `);
       addLedgerEntry.run(
         nid('tx'),
         member.id,
         booking.id,
         booking.points_earned,
+        booking.points_earned,
+        actorUserId,
         `${booking.duration_hours}h ${booking.hardware_name} (${booking.booking_reference})`,
         nowStamp()
       );
@@ -554,11 +1199,24 @@ function setBookingStatus(id, status) {
           member.id,
           booking.id,
           milestonePoints,
+          milestonePoints,
+          actorUserId,
           '5-session milestone bonus',
           nowStamp()
         );
       }
       awarded = 1;
+    }
+    if (status === 'Completed') {
+      if (booking.referral_coupon_id) {
+        db.prepare(`UPDATE referral_coupons SET status = 'Used', used_at = ? WHERE id = ? AND status = 'Reserved'`)
+          .run(nowStamp(), booking.referral_coupon_id);
+      }
+      qualifyReferral(booking.user_id, booking.id);
+    }
+    if (status === 'Cancelled' && booking.referral_coupon_id) {
+      db.prepare(`UPDATE referral_coupons SET status = 'Open', booking_id = NULL WHERE id = ? AND status = 'Reserved'`)
+        .run(booking.referral_coupon_id);
     }
     db.prepare('UPDATE bookings SET status = ?, points_awarded = ? WHERE id = ?').run(status, awarded, booking.id);
     db.exec('COMMIT');
@@ -567,41 +1225,206 @@ function setBookingStatus(id, status) {
     throw error;
   }
   refreshStations();
-  return db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  const member = db.prepare('SELECT name FROM users WHERE id = ?').get(updated.user_id);
+  const first = String(member?.name || 'there').split(' ')[0];
+  if (status === 'Checked-in') {
+    queueNotification({
+      userId: updated.user_id,
+      bookingId: updated.id,
+      template: 'session_started',
+      message: `Quantum Galaxy: ${first}, you are checked in for ${updated.hardware_name} until ${endTime12(updated.start_time, updated.duration_hours)}. Settle at the desk when you finish.`
+    });
+  }
+  if (status === 'Completed') {
+    queueNotification({
+      userId: updated.user_id,
+      bookingId: updated.id,
+      template: 'session_complete',
+      message: `Quantum Galaxy: payment recorded for ${updated.booking_reference}. +${updated.points_earned} points added to your pass. Thanks for playing — see you next time.`
+    });
+  }
+  if (status === 'Cancelled') {
+    db.prepare(`
+      UPDATE notifications SET status = 'Cancelled'
+      WHERE booking_id = ? AND template IN ('booking_reminder', 'session_followup') AND status = 'Queued'
+    `).run(updated.id);
+    queueNotification({
+      userId: updated.user_id,
+      bookingId: updated.id,
+      template: 'booking_cancelled',
+      message: `Quantum Galaxy: ${updated.booking_reference} on ${updated.booking_date} at ${time12(updated.start_time)} has been cancelled. The room is back on the floor.`
+    });
+    const stillAhead = updated.booking_date > todayISO()
+      || (updated.booking_date === todayISO() && toMinutes(updated.start_time) > nowMinutes());
+    if (stillAhead) offerWaitlist(updated.booking_date, updated.start_time);
+  }
+  return updated;
+}
+
+// Moves a confirmed reservation to another open slot without re-pricing it.
+function rescheduleBooking(userId, bookingId, input = {}) {
+  const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+  if (!booking || booking.user_id !== userId) throw fail(404, 'Reservation not found.');
+  if (booking.status !== 'Confirmed') throw fail(400, 'Only a confirmed reservation can be moved.');
+  const date = String(input.booking_date || '');
+  if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
+  const today = todayISO();
+  if (date < today) throw fail(400, 'That date has already passed.');
+  if (date > shiftDate(180)) throw fail(400, 'Reservations open 180 days ahead.');
+  const start = String(input.start_time || '');
+  const durationMinutes = Math.round(Number(booking.duration_hours) * 60);
+  if (!slotStarts(durationMinutes, booking.hardware_id).includes(start)) {
+    throw fail(400, 'That time is outside the hours for this booking.');
+  }
+  if (date === today && toMinutes(start) + durationMinutes <= nowMinutes()) {
+    throw fail(400, 'That session has already ended.');
+  }
+  if (date === booking.booking_date && start === booking.start_time) {
+    throw fail(409, 'That is already your booking time.');
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const conflict = roomBookingsOn(date).some((other) => (
+      other.id !== booking.id
+      && overlaps(start, booking.duration_hours, other.start_time, other.duration_hours)
+    ));
+    if (conflict) throw fail(409, 'The room is already booked at that time. Pick another slot.');
+    db.prepare('UPDATE bookings SET booking_date = ?, start_time = ? WHERE id = ?').run(date, start, booking.id);
+    db.prepare(`DELETE FROM notifications WHERE booking_id = ? AND template = 'booking_reminder' AND status = 'Queued'`).run(booking.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
+    throw error;
+  }
+  refreshStations();
+  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(booking.id);
+  const member = db.prepare('SELECT name FROM users WHERE id = ?').get(updated.user_id);
+  const first = String(member?.name || 'there').split(' ')[0];
+  queueNotification({
+    userId: updated.user_id,
+    bookingId: updated.id,
+    template: 'booking_moved',
+    message: `Quantum Galaxy: ${first}, ${updated.booking_reference} has moved to ${updated.booking_date} at ${time12(updated.start_time)}. The room is held for your group — reply here if anything changes.`
+  });
+  return updated;
 }
 
 function redeem(userId, rewardId) {
-  const reward = REWARDS[rewardId];
-  if (!reward) throw fail(400, 'Unknown reward.');
+  const reward = db.prepare('SELECT * FROM loyalty_rewards WHERE id = ? AND active = 1').get(rewardId);
+  if (!reward) throw fail(400, 'This reward is not currently available.');
   db.exec('BEGIN');
   try {
     const member = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
     if (!member) throw fail(404, 'Member not found.');
+    if (db.prepare('SELECT 1 FROM reward_claims WHERE user_id = ? AND reward_id = ?').get(member.id, reward.id)) {
+      throw fail(409, 'You have already claimed this reward. Each reward is available once per member.');
+    }
     if (member.loyalty_points < reward.cost) {
       throw fail(400, `You need ${reward.cost} pts. Your balance is ${member.loyalty_points}.`);
     }
     db.prepare('UPDATE users SET loyalty_points = loyalty_points - ? WHERE id = ?').run(reward.cost, member.id);
     db.prepare(`
-      INSERT INTO loyalty_transactions (id, user_id, booking_id, points, type, reason, created_at)
-      VALUES (?, ?, NULL, ?, 'redeem', ?, ?)
+      INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, type, reason, created_at)
+      VALUES (?, ?, NULL, ?, 0, 'redeem', ?, ?)
     `).run(nid('tx'), member.id, -reward.cost, `Redeemed ${reward.label}`, nowStamp());
+    const createdAt = nowStamp();
     const voucher = {
       id: nid('vch'),
       user_id: member.id,
+      reward_id: reward.id,
       label: reward.label,
       cost: reward.cost,
       status: 'Open',
-      created_at: nowStamp()
+      code: newVoucherCode(),
+      expires_at: `${shiftDate(90)} ${createdAt.slice(11)}`,
+      created_at: createdAt
     };
-    db.prepare('INSERT INTO vouchers (id, user_id, label, cost, status, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-      voucher.id, voucher.user_id, voucher.label, voucher.cost, voucher.status, voucher.created_at
+    db.prepare(`
+      INSERT INTO vouchers (id, user_id, reward_id, label, cost, status, code, expires_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      voucher.id, voucher.user_id, voucher.reward_id, voucher.label, voucher.cost,
+      voucher.status, voucher.code, voucher.expires_at, voucher.created_at
     );
+    db.prepare(`
+      INSERT INTO reward_claims (user_id, reward_id, voucher_id, claimed_at)
+      VALUES (?, ?, ?, ?)
+    `).run(member.id, reward.id, voucher.id, createdAt);
     db.exec('COMMIT');
     return { user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(member.id)), voucher };
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch (rollbackError) { /* already closed */ }
     throw error;
   }
+}
+
+function markVoucherUsed(id, staffUserId) {
+  const voucher = db.prepare('SELECT * FROM vouchers WHERE id = ?').get(id);
+  if (!voucher || voucher.status !== 'Open') throw fail(404, 'Open voucher not found.');
+  const timestamp = nowStamp();
+  if (voucher.expires_at && voucher.expires_at <= timestamp) {
+    db.prepare(`UPDATE vouchers SET status = 'Expired' WHERE id = ? AND status = 'Open'`).run(voucher.id);
+    throw fail(410, 'This voucher has expired.');
+  }
+  const result = db.prepare(`
+    UPDATE vouchers SET status = 'Used', used_at = ?, used_by = ?
+    WHERE id = ? AND status = 'Open'
+  `).run(timestamp, staffUserId, voucher.id);
+  if (result.changes !== 1) throw fail(409, 'This voucher was already reviewed.');
+  return db.prepare('SELECT * FROM vouchers WHERE id = ?').get(voucher.id);
+}
+
+function loyaltySummary() {
+  expireOpenVouchers();
+  const repeat = db.prepare(`
+    SELECT COUNT(*) AS active_members,
+      COALESCE(SUM(CASE WHEN visits >= 2 THEN 1 ELSE 0 END), 0) AS repeat_members
+    FROM (
+      SELECT user_id, COUNT(*) AS visits
+      FROM bookings
+      WHERE status = 'Completed' AND booking_date >= ? AND booking_date <= ?
+      GROUP BY user_id
+    )
+  `).get(shiftDate(-90), todayISO());
+  const balances = db.prepare(`
+    SELECT COALESCE(SUM(loyalty_points), 0) AS points_outstanding,
+      COALESCE(SUM(tier_points), 0) AS lifetime_xp,
+      COUNT(*) AS members
+    FROM users WHERE role = 'member'
+  `).get();
+  const last30Days = `${shiftDate(-30)} 00:00`;
+  const redemptions = db.prepare(`
+    SELECT COUNT(*) AS count, COALESCE(SUM(cost), 0) AS points_spent
+    FROM vouchers WHERE created_at >= ?
+  `).get(last30Days);
+  const vouchers = Object.fromEntries(db.prepare(`
+    SELECT status, COUNT(*) AS count FROM vouchers GROUP BY status
+  `).all().map((row) => [row.status.toLowerCase(), row.count]));
+  const rewards = db.prepare(`
+    SELECT r.id, r.label, r.cost, r.active, COUNT(v.id) AS claims,
+      COALESCE(SUM(v.cost), 0) AS points_spent,
+      SUM(CASE WHEN v.status = 'Used' THEN 1 ELSE 0 END) AS used,
+      SUM(CASE WHEN v.status = 'Expired' THEN 1 ELSE 0 END) AS expired
+    FROM loyalty_rewards r
+    LEFT JOIN vouchers v ON v.reward_id = r.id
+    GROUP BY r.id
+    ORDER BY r.cost, r.label
+  `).all();
+  return {
+    members: balances.members,
+    points_outstanding: balances.points_outstanding,
+    lifetime_xp: balances.lifetime_xp,
+    active_members_90d: repeat.active_members,
+    repeat_members_90d: repeat.repeat_members,
+    repeat_rate_90d: repeat.active_members
+      ? Math.round((repeat.repeat_members / repeat.active_members) * 100)
+      : 0,
+    redemptions_30d: redemptions.count,
+    points_spent_30d: redemptions.points_spent,
+    vouchers,
+    rewards
+  };
 }
 
 function nextMemberId() {
@@ -649,10 +1472,10 @@ function userFromToken(token) {
 function ticketText(booking) {
   return [
     `Quantum Galaxy · ${booking.booking_reference}`,
-    booking.channel === 'gta6' ? 'GTA VI pre-booking' : 'Suite reservation',
-    booking.status === 'Pending Approval' ? 'Status: awaiting staff approval' : `Status: ${booking.status}`,
+    'Suite reservation',
+    `Status: ${booking.status}`,
     `${booking.hardware_name} · ${booking.session_type}`,
-    `${booking.booking_date} at ${booking.start_time}`,
+    `${booking.booking_date} at ${time12(booking.start_time)}`,
     `Duration: ${booking.duration_hours}h`,
     `Total: ₹${booking.final_amount}`
   ].join('\n');
@@ -663,10 +1486,17 @@ module.exports = {
   seeded,
   HARDWARE,
   TIERS,
-  REWARDS,
+  REFERRAL_MILESTONES,
+  AVATARS,
+  usernameBase,
+  validUsername,
+  usernameTaken,
+  uniqueUsername,
+  defaultAvatar,
   fail,
   todayISO,
   nowStamp,
+  time12,
   publicUser,
   hashPassword,
   verifyPassword,
@@ -676,12 +1506,40 @@ module.exports = {
   availability,
   priceBooking,
   createBooking,
-  setGta6Approval,
+  rescheduleBooking,
   setBookingStatus,
   redeem,
+  listRewards,
+  memberRewards,
+  saveReward,
+  markVoucherUsed,
+  expireOpenVouchers,
+  loyaltySummary,
   createSession,
   userFromToken,
   ticketText,
   hardwareOfStation,
-  physicalStations
+  physicalStations,
+  newReferralCode,
+  normalizeReferralCode,
+  referralSummary,
+  applyReferralCode,
+  qualifyReferral,
+  memberCoupons,
+  expireReferralCoupons,
+  joinWaitlist,
+  listWaitlist,
+  leaveWaitlist,
+  offerWaitlist,
+  expireWaitlistOffers,
+  queueNotification,
+  memberNotifications,
+  listNotifications,
+  notificationCounts,
+  markNotificationSent,
+  dispatchDueNotifications,
+  flushQueuedNotifications,
+  whatsappDeliveryConfigured,
+  openTonight,
+  REVIEW_URL
 };

@@ -1,9 +1,12 @@
 {
   "name": "quantum-galaxy-lounge",
   "private": true,
-  "description": "Quantum Galaxy lounge desk and GTA VI launch-night bookings",
+  "description": "Quantum Galaxy lounge Next.js frontend and Express/SQLite booking API",
   "scripts": {
-    "start": "npm start --prefix backend",
-    "install:all": "npm install --prefix backend"
+    "dev": "node scripts/run.mjs dev",
+    "build": "npm --prefix web run build",
+    "start": "node scripts/run.mjs start",
+    "lint": "npm --prefix web run lint",
+    "install:all": "npm install --prefix backend && npm install --prefix web"
   }
 }

@@ -1,4 +1,5 @@
 const path = require('path');
+const fs = require('node:fs');
 const crypto = require('node:crypto');
 const express = require('express');
 const cors = require('cors');
@@ -6,16 +7,28 @@ const QRCode = require('qrcode');
 const ExcelJS = require('exceljs');
 
 const dbApi = require('./db');
+const tournamentApi = require('./tournaments');
 
 const {
-  db, seeded, fail, todayISO, nowStamp, publicUser, hashPassword, verifyPassword, TIERS, REWARDS,
-  nid, nextMemberId, refreshStations, availability, priceBooking, createBooking, setBookingStatus, setGta6Approval, redeem,
-  createSession, userFromToken, ticketText, physicalStations
+  listTournaments, publicTournament, memberTournamentProfile, hallOfFame, joinTournament,
+  withdrawRegistration, checkIn, approveRegistration, createTournament, setTournamentStatus,
+  generateBracket, startMatch, recordResult, setMatchTime, scheduleQueue, replaceWithWaitlist,
+  declareNoShow, adminSnapshot, getTournament
+} = tournamentApi;
+
+const {
+  db, seeded, fail, todayISO, nowStamp, publicUser, hashPassword, verifyPassword, TIERS,
+  nid, nextMemberId, refreshStations, availability, priceBooking, createBooking, rescheduleBooking, setBookingStatus, redeem,
+  listRewards, memberRewards, saveReward, markVoucherUsed, expireOpenVouchers, loyaltySummary,
+  createSession, userFromToken, ticketText, physicalStations,
+  AVATARS, validUsername, usernameTaken, uniqueUsername, defaultAvatar,
+  newReferralCode, referralSummary, applyReferralCode, memberCoupons,
+  joinWaitlist, listWaitlist, leaveWaitlist, listNotifications, notificationCounts, markNotificationSent,
+  memberNotifications, dispatchDueNotifications, flushQueuedNotifications, whatsappDeliveryConfigured, openTonight
 } = dbApi;
 
 const app = express();
 const PORT = process.env.PORT || 4000;
-const ROOT = path.join(__dirname, '..');
 const attempts = new Map();
 
 app.disable('x-powered-by');
@@ -24,7 +37,7 @@ app.use(express.json({ limit: '80kb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  if (req.path.startsWith('/api') || req.path === '/' || req.path === '/gta6' || req.path === '/launch' || req.path.endsWith('.html')) {
+  if (req.path.startsWith('/api') || req.path === '/' || req.path.endsWith('.html')) {
     res.setHeader('Cache-Control', 'no-store');
   }
   next();
@@ -109,14 +122,34 @@ function freshUser(id) {
   return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 }
 
+// Generates the 3-hour reminder and post-session follow-up, then (only when
+// WhatsApp Cloud API keys are configured) sends anything still queued.
+function maintainNotifications() {
+  try {
+    dispatchDueNotifications();
+    flushQueuedNotifications().catch((error) => console.error('WhatsApp delivery failed:', error.message));
+  } catch (error) {
+    console.error('Notification loop failed:', error.message);
+  }
+}
+
 app.get('/api/health', (req, res) => {
   refreshStations();
+  maintainNotifications();
   const counts = {
     members: db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get().n,
     stations: physicalStations().length,
-    open_reservations: db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE status IN ('Pending Approval', 'Confirmed', 'Checked-in')`).get().n
+    open_reservations: db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE status IN ('Confirmed', 'Checked-in')`).get().n,
+    notifications: notificationCounts()
   };
-  res.json({ status: 'online', service: 'Quantum Galaxy desk', today: todayISO(), seeded, counts });
+  res.json({
+    status: 'online',
+    service: 'Quantum Galaxy desk',
+    today: todayISO(),
+    seeded,
+    whatsapp_delivery: whatsappDeliveryConfigured() ? 'live' : 'outbox',
+    counts
+  });
 });
 
 app.get('/api/stations', (req, res) => {
@@ -129,14 +162,20 @@ app.get('/api/stations', (req, res) => {
 
 app.get('/api/availability', (req, res) => {
   refreshStations();
+  maintainNotifications();
   const date = validDate(req.query.date);
   if (!date) throw fail(400, 'Choose a date.');
   res.json(availability({
     date,
     hardwareId: req.query.hardware,
-    durationMinutes: Number(req.query.duration_minutes || Number(req.query.duration || 2) * 60),
-    channel: req.query.channel === 'gta6' ? 'gta6' : 'lounge'
+    durationMinutes: Number(req.query.duration_minutes || Number(req.query.duration || 2) * 60)
   }));
+});
+
+app.get('/api/open-tonight', (req, res) => {
+  refreshStations();
+  maintainNotifications();
+  res.json(openTonight());
 });
 
 app.post('/api/auth/register', (req, res) => {
@@ -145,25 +184,42 @@ app.post('/api/auth/register', (req, res) => {
   const email = clean(req.body.email, 150).toLowerCase();
   const phone = normPhone(req.body.phone);
   const password = String(req.body.password || '');
+  const requestedUsername = clean(req.body.username, 24).toLowerCase();
+  const avatar = clean(req.body.avatar, 20).toLowerCase() || 'knight';
   if (name.length < 2) throw fail(400, 'Enter your name.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'Enter a valid email.');
   const digits = phone.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 15) throw fail(400, 'Enter a real phone number.');
   if (password.length < 8 || password.length > 72) throw fail(400, 'Use a password of at least 8 characters.');
+  if (requestedUsername && !validUsername(requestedUsername)) {
+    throw fail(400, 'Usernames use 3–18 letters, numbers, or underscores.');
+  }
+  if (requestedUsername && usernameTaken(requestedUsername)) throw fail(409, 'That username is already taken. Try another one.');
+  if (!AVATARS.includes(avatar)) throw fail(400, 'Choose one of the available avatars.');
+  const requestedReferral = clean(req.body.referral_code, 24).toUpperCase();
+  const referrer = requestedReferral
+    ? db.prepare('SELECT id FROM users WHERE referral_code = ? COLLATE NOCASE').get(requestedReferral)
+    : null;
+  if (requestedReferral && !referrer) {
+    throw fail(400, 'That invite code was not found. Check it with the friend who invited you.');
+  }
+  const username = requestedUsername || uniqueUsername('', name);
   try {
     const id = nid('usr');
     db.prepare(`
       INSERT INTO users (
         id, name, email, phone, password_hash, role, membership_tier, loyalty_points, tier_points,
-        member_id, total_visits, hours_played, lifetime_spending, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, 0, 0, 0, ?)
-    `).run(id, name, email, phone, hashPassword(password), nextMemberId(), todayISO());
+        member_id, username, avatar, total_visits, hours_played, lifetime_spending, created_at, referral_code
+      ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, ?, ?, 0, 0, 0, ?, ?)
+    `).run(id, name, email, phone, hashPassword(password), nextMemberId(), username, avatar, todayISO(), newReferralCode());
   } catch (error) {
     if (String(error.message).includes('UNIQUE')) throw fail(409, 'An account with that email or phone already exists.');
     throw error;
   }
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  res.status(201).json({ token: createSession(user.id), user: publicUser(user) });
+  if (referrer) applyReferralCode(user.id, requestedReferral);
+  const linked = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  res.status(201).json({ token: createSession(linked.id), user: publicUser(linked) });
 });
 
 app.post('/api/auth/login', (req, res) => {
@@ -171,7 +227,7 @@ app.post('/api/auth/login', (req, res) => {
   const raw = clean(req.body.identifier, 150);
   const email = raw.toLowerCase();
   const phone = normPhone(raw);
-  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR lower(member_id) = ?').get(email, phone, email);
+  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR lower(member_id) = ? OR lower(username) = ?').get(email, phone, email, email);
   if (!user || !verifyPassword(String(req.body.password || ''), user.password_hash)) {
     throw fail(401, 'Those details do not match an account.');
   }
@@ -183,14 +239,87 @@ app.post('/api/auth/logout', requireUser, (req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/username-available', (req, res) => {
+  const username = clean(req.query.username, 24).toLowerCase();
+  if (!validUsername(username)) {
+    return res.json({ username, available: false, reason: 'Use 3–18 letters, numbers, or underscores.' });
+  }
+  const available = !usernameTaken(username);
+  res.json({ username, available, suggestion: available ? username : uniqueUsername(username, username) });
+});
+
+app.post('/api/me/profile', requireUser, (req, res) => {
+  const username = clean(req.body.username, 24).toLowerCase();
+  const avatar = clean(req.body.avatar, 20).toLowerCase();
+  if (!validUsername(username)) throw fail(400, 'Usernames use 3–18 letters, numbers, or underscores.');
+  if (usernameTaken(username, req.user.id)) throw fail(409, 'That username is already taken. Try another one.');
+  if (!AVATARS.includes(avatar)) throw fail(400, 'Choose one of the available avatars.');
+  db.prepare('UPDATE users SET username = ?, avatar = ? WHERE id = ?').run(username, avatar, req.user.id);
+  res.json({ user: publicUser(freshUser(req.user.id)) });
+});
+
 app.get('/api/me', requireUser, (req, res) => {
   const user = freshUser(req.user.id);
-  const vouchers = db.prepare('SELECT id, label, cost, status, created_at FROM vouchers WHERE user_id = ? ORDER BY created_at DESC').all(user.id);
+  maintainNotifications();
+  expireOpenVouchers();
+  const vouchers = db.prepare(`
+    SELECT id, reward_id, label, cost, status, code, expires_at, used_at, created_at
+    FROM vouchers WHERE user_id = ? ORDER BY created_at DESC
+  `).all(user.id);
   const promotions = db.prepare(`
     SELECT id, title, message, updated_at FROM promotions
     WHERE active = 1 ORDER BY updated_at DESC LIMIT 10
   `).all();
-  res.json({ user: publicUser(user), vouchers, tiers: TIERS, rewards: Object.values(REWARDS), promotions });
+  res.json({
+    user: publicUser(user),
+    vouchers,
+    tiers: TIERS,
+    rewards: memberRewards(user.id),
+    promotions,
+    referrals: referralSummary(user.id),
+    coupons: memberCoupons(user.id),
+    waitlist: listWaitlist(user.id),
+    notifications: memberNotifications(user.id)
+  });
+});
+
+app.get('/api/me/referrals', requireUser, (req, res) => {
+  res.json(referralSummary(req.user.id));
+});
+
+app.post('/api/me/referrals/apply', requireUser, (req, res) => {
+  limit(`referral:${req.user.id}`, 12);
+  res.json({
+    referrals: applyReferralCode(req.user.id, req.body.code),
+    user: publicUser(freshUser(req.user.id))
+  });
+});
+
+app.get('/api/me/waitlist', requireUser, (req, res) => {
+  res.json(listWaitlist(req.user.id));
+});
+
+app.post('/api/waitlist', requireUser, (req, res) => {
+  limit(`waitlist:${req.user.id}`, 20);
+  const result = joinWaitlist(req.user, req.body || {});
+  res.status(result.already ? 200 : 201).json(result);
+});
+
+app.post('/api/waitlist/:id/cancel', requireUser, (req, res) => {
+  res.json(leaveWaitlist(req.user.id, req.params.id));
+});
+
+app.post('/api/coupons/validate', requireUser, (req, res) => {
+  const price = priceBooking(req.user, req.body || {});
+  if (!price.couponId) throw fail(400, 'Choose a referral coupon.');
+  res.json({
+    coupon_id: price.couponId,
+    label: price.couponLabel,
+    subtotal: price.subtotal,
+    tier_discount: price.tierDiscount,
+    coupon_discount: price.couponDiscount,
+    total: price.finalAmount
+  });
 });
 
 app.get('/api/me/qr', requireUser, async (req, res, next) => {
@@ -211,7 +340,7 @@ app.get('/api/me/bookings/:id/qr', requireUser, async (req, res, next) => {
   try {
     const booking = db.prepare(`
       SELECT booking_reference FROM bookings
-      WHERE id = ? AND user_id = ? AND status IN ('Pending Approval', 'Confirmed', 'Checked-in')
+      WHERE id = ? AND user_id = ? AND status IN ('Confirmed', 'Checked-in')
     `).get(req.params.id, req.user.id);
     if (!booking) throw fail(404, 'Active booking not found.');
     const svg = await QRCode.toString(booking.booking_reference, {
@@ -231,7 +360,14 @@ app.get('/api/me/bookings', requireUser, (req, res) => {
 });
 
 app.get('/api/me/ledger', requireUser, (req, res) => {
-  res.json(db.prepare('SELECT * FROM loyalty_transactions WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id));
+  res.json(db.prepare(`
+    SELECT l.*, staff.name AS actor_name
+    FROM loyalty_transactions l
+    LEFT JOIN users staff ON staff.id = l.actor_user_id
+    WHERE l.user_id = ?
+    ORDER BY l.created_at DESC
+    LIMIT 100
+  `).all(req.user.id));
 });
 
 app.post('/api/bookings', requireUser, (req, res) => {
@@ -239,8 +375,7 @@ app.post('/api/bookings', requireUser, (req, res) => {
   res.status(201).json({
     booking,
     user: publicUser(freshUser(req.user.id)),
-    message: ticketText(booking),
-    share_path: booking.channel === 'gta6' ? `/gta6?ticket=${booking.booking_reference}` : null
+    message: ticketText(booking)
   });
 });
 
@@ -260,16 +395,124 @@ app.post('/api/promo-codes/validate', requireUser, (req, res) => {
 app.post('/api/bookings/:id/cancel', requireUser, (req, res) => {
   const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
   if (!booking || (booking.user_id !== req.user.id && req.user.role !== 'staff')) throw fail(404, 'Reservation not found.');
-  if (!['Confirmed', 'Pending Approval'].includes(booking.status)) throw fail(400, 'Only an active reservation can be cancelled.');
+  if (booking.status !== 'Confirmed') throw fail(400, 'Only an active reservation can be cancelled.');
   res.json({ booking: setBookingStatus(booking.id, 'Cancelled') });
+});
+
+app.post('/api/bookings/:id/reschedule', requireUser, (req, res) => {
+  res.json({ booking: rescheduleBooking(req.user.id, req.params.id, req.body || {}) });
 });
 
 app.post('/api/rewards/redeem', requireUser, (req, res) => {
   res.json(redeem(req.user.id, req.body.reward_id));
 });
 
+app.get('/api/tournaments', (req, res) => {
+  const viewer = userFromToken(tokenFrom(req));
+  const leaderboard = db.prepare(`
+    SELECT username, name, avatar, membership_tier, tier_points
+    FROM users WHERE role = 'member'
+    ORDER BY tier_points DESC, created_at ASC LIMIT 5
+  `).all();
+  const rank = viewer
+    ? db.prepare(`SELECT COUNT(*) + 1 AS rank FROM users WHERE role = 'member' AND tier_points > ?`).get(viewer.tier_points).rank
+    : null;
+  res.json({
+    tournaments: listTournaments(viewer?.id || null),
+    leaderboard,
+    rank,
+    hall_of_fame: hallOfFame()
+  });
+});
+
+app.get('/api/tournaments/:id', (req, res) => {
+  const viewer = userFromToken(tokenFrom(req));
+  const tournament = getTournament(req.params.id);
+  res.json({
+    tournament: publicTournament(tournament, viewer?.id || null),
+    hall_of_fame: hallOfFame()
+  });
+});
+
+app.post('/api/tournaments/:id/join', requireUser, (req, res) => {
+  const result = joinTournament(req.user.id, req.params.id);
+  res.status(result.already ? 200 : 201).json({
+    ok: true,
+    status: result.status,
+    waitlisted: result.status === 'Waitlist',
+    already: result.already,
+    bonus: 25,
+    user: publicUser(freshUser(req.user.id)),
+    tournament: publicTournament(result.tournament, req.user.id)
+  });
+});
+
+app.post('/api/tournaments/:id/withdraw', requireUser, (req, res) => {
+  res.json({ ok: true, ...withdrawRegistration(req.user.id, req.params.id) });
+});
+
+app.post('/api/tournaments/:id/check-in', requireUser, (req, res) => {
+  res.json({ ok: true, ...checkIn(req.user.id, req.params.id) });
+});
+
+app.get('/api/me/tournaments', requireUser, (req, res) => {
+  res.json(memberTournamentProfile(req.user.id));
+});
+
+/* ---------------------------------------------------- tournament desk (staff) */
+
+app.get('/api/admin/tournaments', requireStaff, (req, res) => {
+  res.json(adminSnapshot());
+});
+
+app.post('/api/admin/tournaments', requireStaff, (req, res) => {
+  res.status(201).json({ ok: true, tournament: createTournament(req.body || {}) });
+});
+
+app.post('/api/admin/tournaments/:id/status', requireStaff, (req, res) => {
+  const status = clean(req.body.status, 20);
+  res.json({ ok: true, ...setTournamentStatus(req.params.id, status) });
+});
+
+app.post('/api/admin/tournaments/:id/bracket', requireStaff, (req, res) => {
+  res.json({ ok: true, ...generateBracket(req.params.id) });
+});
+
+app.post('/api/admin/tournaments/:id/schedule', requireStaff, (req, res) => {
+  const startAt = String(req.body.start_at || '').trim().replace('T', ' ');
+  res.json({ ok: true, ...scheduleQueue(req.params.id, startAt) });
+});
+
+app.post('/api/admin/tournaments/:id/registrations/:registrationId', requireStaff, (req, res) => {
+  const action = clean(req.body.action, 20);
+  const tournamentId = req.params.id;
+  const registrationId = req.params.registrationId;
+  if (action === 'approve') return res.json({ ok: true, ...approveRegistration(tournamentId, registrationId, true) });
+  if (action === 'reject') return res.json({ ok: true, ...approveRegistration(tournamentId, registrationId, false) });
+  if (action === 'replace') {
+    return res.json({ ok: true, ...replaceWithWaitlist(tournamentId, registrationId, clean(req.body.waitlist_registration_id, 40)) });
+  }
+  if (action === 'no-show') return res.json({ ok: true, ...declareNoShow(tournamentId, registrationId) });
+  throw fail(400, 'Unknown tournament action.');
+});
+
+app.post('/api/admin/tournaments/:id/matches/:matchId', requireStaff, (req, res) => {
+  const action = clean(req.body.action, 20);
+  const tournamentId = req.params.id;
+  const matchId = req.params.matchId;
+  if (action === 'start') return res.json({ ok: true, ...startMatch(tournamentId, matchId) });
+  if (action === 'time') {
+    const scheduledAt = String(req.body.scheduled_at || '').trim().replace('T', ' ');
+    return res.json({ ok: true, ...setMatchTime(tournamentId, matchId, scheduledAt) });
+  }
+  if (action === 'result') return res.json({ ok: true, ...recordResult(tournamentId, matchId, req.body || {}) });
+  throw fail(400, 'Unknown match action.');
+});
+
 app.get('/api/admin/overview', requireStaff, (req, res) => {
   refreshStations();
+  maintainNotifications();
+  expireOpenVouchers();
   const date = validDate(req.query.date) || todayISO();
   const bookings = db.prepare('SELECT * FROM bookings WHERE booking_date = ? ORDER BY start_time, hardware_id').all(date);
   const active = bookings.filter((booking) => !['Cancelled', 'Rejected'].includes(booking.status));
@@ -279,22 +522,43 @@ app.get('/api/admin/overview', requireStaff, (req, res) => {
     stats: {
       active: active.length,
       checked_in: active.filter((booking) => booking.status === 'Checked-in').length,
-      revenue: active
-        .filter((booking) => booking.status !== 'Pending Approval')
-        .reduce((sum, booking) => sum + booking.final_amount, 0),
+      revenue: active.reduce((sum, booking) => sum + booking.final_amount, 0),
       members: db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get().n
     },
-    bookings,
-    gta6_pending: db.prepare(`
-      SELECT b.*, u.member_id, u.email
-      FROM bookings b JOIN users u ON u.id = b.user_id
-      WHERE b.channel = 'gta6' AND b.status = 'Pending Approval'
-      ORDER BY b.booking_date, b.start_time
+    loyalty: loyaltySummary(),
+    referrals: {
+      pending: db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE status = 'Pending'`).get().n,
+      qualified: db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE status = 'Qualified'`).get().n,
+      coupons_open: db.prepare(`SELECT COUNT(*) AS n FROM referral_coupons WHERE status = 'Open'`).get().n,
+      coupons_used: db.prepare(`SELECT COUNT(*) AS n FROM referral_coupons WHERE status = 'Used'`).get().n
+    },
+    waitlist: db.prepare(`
+      SELECT w.*, u.name AS member_name, u.member_id, u.phone
+      FROM waitlist w JOIN users u ON u.id = w.user_id
+      WHERE w.status IN ('Waiting', 'Offered')
+      ORDER BY w.booking_date, w.hardware_id
     `).all(),
+    notifications: listNotifications({ status: 'Queued' }),
+    notification_counts: notificationCounts(),
+    rewards: listRewards(false),
+    loyalty_activity: db.prepare(`
+      SELECT l.id, l.points, l.xp_delta, l.reason, l.created_at,
+        member.name AS member_name, member.member_id, staff.name AS staff_name
+      FROM loyalty_transactions l
+      JOIN users member ON member.id = l.user_id
+      LEFT JOIN users staff ON staff.id = l.actor_user_id
+      WHERE l.type = 'bonus'
+      ORDER BY l.created_at DESC LIMIT 50
+    `).all(),
+    bookings,
     vouchers: db.prepare(`
-      SELECT v.id, v.label, v.cost, v.status, v.created_at, u.name AS member_name, u.member_id
+      SELECT v.id, v.reward_id, v.label, v.cost, v.status, v.code, v.expires_at,
+        v.used_at, v.created_at, u.name AS member_name, u.member_id,
+        staff.name AS used_by_name
       FROM vouchers v JOIN users u ON u.id = v.user_id
-      WHERE v.status = 'Open' ORDER BY v.created_at
+      LEFT JOIN users staff ON staff.id = v.used_by
+      ORDER BY CASE v.status WHEN 'Open' THEN 0 WHEN 'Expired' THEN 1 ELSE 2 END, v.created_at DESC
+      LIMIT 100
     `).all(),
     promo_codes: db.prepare('SELECT * FROM promo_codes ORDER BY created_at DESC').all(),
     promotions: db.prepare('SELECT * FROM promotions ORDER BY updated_at DESC').all(),
@@ -328,9 +592,9 @@ app.post('/api/admin/members/walkin', requireStaff, (req, res) => {
     db.prepare(`
       INSERT INTO users (
         id, name, email, phone, password_hash, role, membership_tier, loyalty_points, tier_points,
-        member_id, total_visits, hours_played, lifetime_spending, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, 0, 0, 0, ?)
-    `).run(id, name, memberEmail, phone, hashPassword(temporaryPassword), nextMemberId(), todayISO());
+        member_id, username, avatar, total_visits, hours_played, lifetime_spending, created_at, referral_code
+      ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, ?, ?, 0, 0, 0, ?, ?)
+    `).run(id, name, memberEmail, phone, hashPassword(temporaryPassword), nextMemberId(), uniqueUsername('', name), defaultAvatar(id), todayISO(), newReferralCode());
   } catch (error) {
     if (String(error.message).includes('UNIQUE')) throw fail(409, 'A customer with those details already exists.');
     throw error;
@@ -352,36 +616,39 @@ app.post('/api/admin/walkin', requireStaff, (req, res) => {
   if (!member) {
     temporaryPassword = `Walk-${nid('pw').slice(-8)}`;
     const email = `${digits}@walkin.quantumgalaxy.lounge`;
+    const walkinId = nid('usr');
     db.prepare(`
       INSERT INTO users (
         id, name, email, phone, password_hash, role, membership_tier, loyalty_points, tier_points,
-        member_id, total_visits, hours_played, lifetime_spending, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, 0, 0, 0, ?)
-    `).run(nid('usr'), name, email, phone, hashPassword(temporaryPassword), nextMemberId(), todayISO());
+        member_id, username, avatar, total_visits, hours_played, lifetime_spending, created_at, referral_code
+      ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, ?, ?, 0, 0, 0, ?, ?)
+    `).run(walkinId, name, email, phone, hashPassword(temporaryPassword), nextMemberId(), uniqueUsername('', name), defaultAvatar(walkinId), todayISO(), newReferralCode());
     member = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
   }
   const booking = createBooking(member, {
     hardware_id: req.body.hardware_id,
-    session_type: req.body.session_type || 'Single Player',
+    player_count: Number(req.body.player_count || 1),
+    vr_turns: Number(req.body.vr_turns || 0),
     booking_date: req.body.booking_date,
     start_time: req.body.start_time,
-    duration_hours: Number(req.body.duration_hours || 1),
+    duration_minutes: Number(req.body.duration_minutes || Number(req.body.duration_hours || 1) * 60),
+    promo_code: req.body.promo_code,
     channel: 'lounge'
   });
-  const checked = setBookingStatus(booking.id, 'Checked-in');
+  // Phone bookings are held as Confirmed; a guest standing at the counter can be
+  // checked in in the same step.
+  const settled = req.body.check_in === false || req.body.check_in === 'later'
+    ? booking
+    : setBookingStatus(booking.id, 'Checked-in', req.user.id);
   res.status(201).json({
-    booking: checked,
+    booking: settled,
     member: publicUser(freshUser(member.id)),
     temporary_password: temporaryPassword
   });
 });
 
 app.post('/api/admin/bookings/:id/status', requireStaff, (req, res) => {
-  res.json({ booking: setBookingStatus(req.params.id, req.body.status) });
-});
-
-app.post('/api/admin/gta6/:id/approval', requireStaff, (req, res) => {
-  res.json({ booking: setGta6Approval(req.params.id, req.body.decision) });
+  res.json({ booking: setBookingStatus(req.params.id, req.body.status, req.user.id) });
 });
 
 app.post('/api/admin/stations/:id/status', requireStaff, (req, res) => {
@@ -445,7 +712,7 @@ app.post('/api/admin/scan', requireStaff, (req, res) => {
   const phone = normPhone(raw);
   const ticketBooking = db.prepare(`
     SELECT * FROM bookings
-    WHERE lower(booking_reference) = ? AND status IN ('Pending Approval', 'Confirmed', 'Checked-in')
+    WHERE lower(booking_reference) = ? AND status IN ('Confirmed', 'Checked-in')
   `).get(query);
   const member = ticketBooking
     ? db.prepare('SELECT * FROM users WHERE id = ?').get(ticketBooking.user_id)
@@ -460,7 +727,11 @@ app.post('/api/admin/scan', requireStaff, (req, res) => {
     WHERE user_id = ? AND booking_date = ? AND status IN ('Confirmed', 'Checked-in')
     ORDER BY start_time LIMIT 1
   `).get(member.id, today) || null;
-  const vouchers = db.prepare(`SELECT id, label, cost, status, created_at FROM vouchers WHERE user_id = ? AND status = 'Open'`).all(member.id);
+  expireOpenVouchers();
+  const vouchers = db.prepare(`
+    SELECT id, reward_id, label, cost, status, code, expires_at, created_at
+    FROM vouchers WHERE user_id = ? AND status = 'Open'
+  `).all(member.id);
   res.json({ member: publicUser(member), reservation, vouchers });
 });
 
@@ -490,6 +761,7 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Booking ID', 'id'], ['Account ID', 'user_id'], ['Station ID', 'station_id'], ['Hardware ID', 'hardware_id'],
           ['Reference', 'booking_reference'], ['Member ID', 'member_id'], ['Customer', 'customer_name'],
           ['Phone', 'customer_phone'], ['Service', 'hardware_name'], ['Session', 'session_type'],
+          ['VR turns', 'vr_turns'], ['VR amount', 'vr_amount'],
           ['Date', 'booking_date'], ['Start time', 'start_time'], ['Duration hours', 'duration_hours'],
           ['Status', 'status'], ['Channel', 'channel'], ['Subtotal', 'subtotal'],
           ['Discount', 'discount_applied'], ['Promo code', 'promo_code'], ['Promo discount', 'promo_discount'],
@@ -498,7 +770,7 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
         ],
         rows: db.prepare(`
           SELECT b.id, b.user_id, b.station_id, b.hardware_id, b.booking_reference, u.member_id, b.customer_name, b.customer_phone, b.hardware_name,
-            b.session_type, b.booking_date, b.start_time, b.duration_hours, b.status, b.channel,
+            b.session_type, b.vr_turns, b.vr_amount, b.booking_date, b.start_time, b.duration_hours, b.status, b.channel,
             b.subtotal, b.discount_applied, b.promo_code, b.promo_discount,
             b.final_amount, b.points_earned, b.points_awarded, b.created_at
           FROM bookings b JOIN users u ON u.id = b.user_id
@@ -510,14 +782,15 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
         columns: [
           ['Transaction ID', 'id'], ['Account ID', 'user_id'], ['Member ID', 'member_id'], ['Customer', 'name'], ['Phone', 'phone'],
           ['Booking ID', 'booking_id'],
-          ['Booking reference', 'booking_reference'], ['Points', 'points'], ['Type', 'type'],
-          ['Reason', 'reason'], ['Created at', 'created_at']
+          ['Booking reference', 'booking_reference'], ['Points delta', 'points'], ['XP delta', 'xp_delta'],
+          ['Type', 'type'], ['Reason', 'reason'], ['Changed by', 'staff_name'], ['Created at', 'created_at']
         ],
         rows: db.prepare(`
           SELECT l.id, l.user_id, u.member_id, u.name, u.phone, l.booking_id, b.booking_reference,
-            l.points, l.type, l.reason, l.created_at
+            l.points, l.xp_delta, l.type, l.reason, staff.name AS staff_name, l.created_at
           FROM loyalty_transactions l JOIN users u ON u.id = l.user_id
           LEFT JOIN bookings b ON b.id = l.booking_id
+          LEFT JOIN users staff ON staff.id = l.actor_user_id
           ORDER BY l.created_at
         `).all()
       },
@@ -525,11 +798,30 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
         name: 'Vouchers',
         columns: [
           ['Voucher ID', 'id'], ['Account ID', 'user_id'], ['Member ID', 'member_id'], ['Customer', 'name'], ['Phone', 'phone'],
-          ['Voucher', 'label'], ['Cost', 'cost'], ['Status', 'status'], ['Created at', 'created_at']
+          ['Reward', 'label'], ['Points cost', 'cost'], ['Voucher code', 'code'], ['Status', 'status'],
+          ['Expires at', 'expires_at'], ['Used at', 'used_at'], ['Used by', 'staff_name'], ['Created at', 'created_at']
         ],
         rows: db.prepare(`
-          SELECT v.id, v.user_id, u.member_id, u.name, u.phone, v.label, v.cost, v.status, v.created_at
-          FROM vouchers v JOIN users u ON u.id = v.user_id ORDER BY v.created_at
+          SELECT v.id, v.user_id, u.member_id, u.name, u.phone, v.label, v.cost, v.code, v.status,
+            v.expires_at, v.used_at, staff.name AS staff_name, v.created_at
+          FROM vouchers v JOIN users u ON u.id = v.user_id
+          LEFT JOIN users staff ON staff.id = v.used_by
+          ORDER BY v.created_at
+        `).all()
+      },
+      {
+        name: 'Reward catalogue',
+        columns: [
+          ['Reward ID', 'id'], ['Name', 'label'], ['Points cost', 'cost'], ['Details', 'details'],
+          ['Active', 'active'], ['Created by', 'created_by_name'], ['Updated by', 'updated_by_name'],
+          ['Created at', 'created_at'], ['Updated at', 'updated_at']
+        ],
+        rows: db.prepare(`
+          SELECT r.*, creator.name AS created_by_name, editor.name AS updated_by_name
+          FROM loyalty_rewards r
+          LEFT JOIN users creator ON creator.id = r.created_by
+          LEFT JOIN users editor ON editor.id = r.updated_by
+          ORDER BY r.cost, r.label
         `).all()
       }
     ];
@@ -551,20 +843,50 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
 });
 
 app.post('/api/admin/members/:id/bonus', requireStaff, (req, res) => {
-  const points = Number(req.body.points || 50);
+  const points = Number(req.body.points);
   if (!Number.isInteger(points) || points < 1 || points > 200) throw fail(400, 'Bonus must be 1 to 200 points.');
+  const reason = clean(req.body.reason, 120);
+  if (reason.length < 3) throw fail(400, 'Enter a reason for this adjustment.');
   const member = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!member) throw fail(404, 'Member not found.');
-  const tierPoints = member.tier_points + points;
-  const tierName = tierPoints >= 1000 ? 'Galaxy Legend' : tierPoints >= 500 ? 'Elite' : tierPoints >= 200 ? 'Gamer' : 'Rookie';
-  db.prepare('UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ? WHERE id = ?').run(
-    points, tierPoints, tierName, member.id
-  );
-  db.prepare(`
-    INSERT INTO loyalty_transactions (id, user_id, booking_id, points, type, reason, created_at)
-    VALUES (?, ?, NULL, ?, 'bonus', ?, ?)
-  `).run(nid('tx'), member.id, points, clean(req.body.reason, 120) || 'Desk bonus', nowStamp());
+  db.exec('BEGIN');
+  try {
+    const tierPoints = member.tier_points + points;
+    const tierName = tierPoints >= 1000 ? 'Galaxy Legend' : tierPoints >= 500 ? 'Elite' : tierPoints >= 200 ? 'Gamer' : 'Rookie';
+    db.prepare('UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ? WHERE id = ?').run(
+      points, tierPoints, tierName, member.id
+    );
+    db.prepare(`
+      INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, actor_user_id, type, reason, created_at)
+      VALUES (?, ?, NULL, ?, ?, ?, 'bonus', ?, ?)
+    `).run(nid('tx'), member.id, points, points, req.user.id, reason, nowStamp());
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
+    throw error;
+  }
   res.json({ user: publicUser(freshUser(member.id)) });
+});
+
+app.post('/api/admin/rewards', requireStaff, (req, res) => {
+  const reward = saveReward({
+    label: clean(req.body.label, 100),
+    cost: req.body.cost,
+    details: clean(req.body.details, 400),
+    active: req.body.active === true || req.body.active === 'true' || req.body.active === 'on'
+  }, req.user.id);
+  res.status(201).json({ reward });
+});
+
+app.post('/api/admin/rewards/:id', requireStaff, (req, res) => {
+  const reward = saveReward({
+    id: req.params.id,
+    label: clean(req.body.label, 100),
+    cost: req.body.cost,
+    details: clean(req.body.details, 400),
+    active: req.body.active === true || req.body.active === 'true' || req.body.active === 'on'
+  }, req.user.id);
+  res.json({ reward });
 });
 
 app.post('/api/admin/promo-codes', requireStaff, (req, res) => {
@@ -635,25 +957,31 @@ app.delete('/api/admin/promotions/:id', requireStaff, (req, res) => {
 });
 
 app.post('/api/admin/vouchers/:id/use', requireStaff, (req, res) => {
-  const voucher = db.prepare(`SELECT * FROM vouchers WHERE id = ? AND status = 'Open'`).get(req.params.id);
-  if (!voucher) throw fail(404, 'Open voucher not found.');
-  db.prepare(`UPDATE vouchers SET status = 'Used' WHERE id = ?`).run(voucher.id);
-  res.json(db.prepare('SELECT id, label, cost, status, created_at FROM vouchers WHERE id = ?').get(voucher.id));
+  res.json({ voucher: markVoucherUsed(req.params.id, req.user.id) });
+});
+
+app.get('/api/admin/notifications', requireStaff, (req, res) => {
+  const status = clean(req.query.status, 20) || 'Queued';
+  res.json({ notifications: listNotifications({ status }), counts: notificationCounts() });
+});
+
+app.post('/api/admin/notifications/:id/sent', requireStaff, (req, res) => {
+  res.json({ notification: markNotificationSent(req.params.id, req.user.id) });
 });
 
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found.' });
 });
 
-app.get('/gta6', (req, res) => {
-  res.sendFile(path.join(ROOT, 'gta6.html'));
-});
-
 app.use('/backend', (req, res) => {
   res.status(404).json({ error: 'Not found.' });
 });
 
-app.use(express.static(ROOT, { index: 'index.html', extensions: ['html'] }));
+// The frontend is served by Next.js (web/). Legacy paths redirect cleanly.
+const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
+app.get('/player.html', (req, res) => res.redirect(302, `${FRONTEND_URL}/player`));
+app.get('/tournament.html', (req, res) => res.redirect(302, `${FRONTEND_URL}/arena`));
+app.get(['/', '/index.html'], (req, res) => res.redirect(302, FRONTEND_URL));
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
@@ -666,9 +994,11 @@ app.use((error, req, res, next) => {
 if (require.main === module) {
   const server = app.listen(PORT, () => {
     console.log(`Quantum Galaxy desk  http://localhost:${PORT}`);
-    console.log(`GTA VI pre-booking  http://localhost:${PORT}/gta6`);
     if (seeded) console.log('Seeded a fresh lounge database.');
+    console.log(`WhatsApp delivery: ${whatsappDeliveryConfigured() ? 'live' : 'staff outbox (set WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID to send automatically)'}`);
   });
+  maintainNotifications();
+  setInterval(maintainNotifications, 60 * 1000).unref();
   server.on('error', (error) => {
     console.error(error.message);
     process.exit(1);

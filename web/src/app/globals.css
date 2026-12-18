@@ -1,0 +1,1842 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* A tall screen: a phone held upright, a tablet in portrait. The home page's
+   particles take the top of the screen there and the words sit below them.
+   The scene makes the same test (evening/scene.ts: width / height < 0.85). */
+@custom-variant tall (@media (max-aspect-ratio: 85/100));
+
+/* A tall screen that is also short: most phones with the browser's bars
+   showing. The hero keeps its first screen for the room and the way in. */
+@custom-variant short (@media (max-aspect-ratio: 85/100) and (max-height: 47.5rem));
+
+/* Every other screen: a laptop, a tablet on its side, a phone turned. The
+   home page's scenes set their words beside the particles there. */
+@custom-variant wide (@media not all and (max-aspect-ratio: 85/100));
+
+/* ------------------------------------------------------------------
+   Design tokens: one evening at the room, 16:00 to midnight.
+
+   The home page is the evening itself. It opens at dusk, a deep blue sky
+   with a warm glow low down and starlight type, turns violet, then falls to
+   a blue-black night lit by two lights: the sodium-lamp amber of the street
+   outside (every booking action) and the blue of the screen's backlight
+   (selection, links, information). Everything that floats over the page
+   (booking, account, dialogs) and the other pages live in the night.
+
+     dusk      #1d2645  the hero's sky                         fg on it 13.0:1
+     ink       #10151c  dark cards and photo frames
+     night     #06080f  the canvas after dark                 fg on it 17.3:1
+     star      #edf0f5  type and particles at night
+     lamp      #ffb054  book, free hours, the cup             11.4:1 on night
+     screen    #6f9cff  selection, links, information          7.4:1 on night
+
+   Type is one family, Archivo, used along its width axis: set wide and light
+   for display, normal width for reading. Figures are tabular.
+   ------------------------------------------------------------------ */
+
+/* Bridge for the shadcn / base-ui primitives. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+/* Not inline: utilities read these as variables, so a dusk section (.tone-dusk)
+   and the staff desk can each set their own values. */
+@theme {
+  /* Night: canvas and surfaces */
+  --color-void: #000000;
+  --color-canvas: #06080f;
+  --color-surface: #0b0f19;
+  --color-raised: #111624;
+  --color-lift: #182033;
+
+  /* Text */
+  --color-fg: #edf0f5;
+  --color-fg-muted: #a9b1c2;
+  --color-fg-subtle: #8a93a6;
+
+  /* Dark cards and photo frames */
+  --color-ink: #10151c;
+
+  /* Lamp: sodium amber. Booking, free hours, the cup. */
+  --color-lamp: #ffb054;
+  --color-lamp-soft: #ffd39e;
+  --color-lamp-deep: #c7792a;
+  --color-on-lamp: #120c05;
+
+  /* Screen: the backlight's blue. Selection, links, information. */
+  --color-screen: #6f9cff;
+  --color-screen-soft: #b8ceff;
+  --color-screen-deep: #16264f;
+
+  /* "violet" is the old name of the second light. The shared primitives
+     (button, badge, input, tabs) and the staff desk still use it; on the
+     customer site it is the screen blue, the desk pins its own violet. */
+  --color-violet: #6f9cff;
+  --color-violet-strong: #4f7ff0;
+  --color-violet-soft: #b8ceff;
+  --color-violet-deep: #16264f;
+  --color-focus: #ffd39e;
+  --color-electric: #6f9cff;
+
+  /* Lines and states */
+  --color-hairline: rgb(237 240 245 / 0.09);
+  --color-hairline-strong: rgb(237 240 245 / 0.17);
+  --color-success: #8ee0b5;
+  --color-danger: #ff9f9f;
+
+  /* Type: Archivo for everything. The staff desk swaps these for Geist. */
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", monospace;
+
+  /* Shape */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+  --radius-2xl: 1.75rem;
+  --radius-3xl: 2.25rem;
+
+  /* Motion */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out-expo: cubic-bezier(0.87, 0, 0.13, 1);
+}
+
+:root {
+  color-scheme: dark;
+
+  --background: #06080f;
+  --foreground: #edf0f5;
+  --card: #0b0f19;
+  --card-foreground: #edf0f5;
+  --popover: #111624;
+  --popover-foreground: #edf0f5;
+  --primary: #edf0f5;
+  --primary-foreground: #06080f;
+  --secondary: #182033;
+  --secondary-foreground: #edf0f5;
+  --muted: #111624;
+  --muted-foreground: #a9b1c2;
+  --accent: #16264f;
+  --accent-foreground: #edf0f5;
+  --destructive: #ff8a8a;
+  --border: rgb(237 240 245 / 0.09);
+  --input: rgb(237 240 245 / 0.17);
+  --ring: rgb(255 211 158 / 0.6);
+  --radius: 0.75rem;
+
+  --header-h: 4.5rem;
+
+  /* Headings: Archivo set a little wide. The staff desk resets these. */
+  --heading-weight: 400;
+  --heading-tracking: -0.025em;
+  --heading-stretch: 112%;
+  --figures: tabular-nums;
+
+  /* Channels, for light written as rgb(var(--lamp-rgb) / a). */
+  --lamp-rgb: 255 176 84;
+  --screen-rgb: 111 156 255;
+  --ink-rgb: 16 21 28;
+  --star-rgb: 237 240 245;
+  --night-rgb: 6 8 15;
+  /* Old names, read by the shared primitives (see "violet" above). */
+  --violet-rgb: 111 156 255;
+  --violet-strong-rgb: 79 127 240;
+
+  /* Frosted glass, for what floats: dialogs, the drawer, toasts, the tour card. */
+  --glass-base: rgb(9 12 22 / 0.74);
+  --glass-tint: linear-gradient(180deg, rgb(255 255 255 / 0.055), rgb(255 255 255 / 0.012) 60%);
+  --glass-edge: rgb(255 255 255 / 0.1);
+  --glass-highlight: rgb(255 255 255 / 0.08);
+  --glass-blur: blur(24px) saturate(1.4);
+}
+
+/* The staff desk is out of scope for the customer redesign: while it is on the
+   page (dialogs included, which portal to <body>), it keeps its own palette.
+   Its fonts are restored in app/staff/layout.tsx. */
+:root:has(.desk) {
+  --color-canvas: #050308;
+  --color-surface: #0c0914;
+  --color-raised: #141021;
+  --color-fg: #f6f4fb;
+  --color-fg-muted: #b3acc4;
+  --color-fg-subtle: #827b95;
+
+  --background: #050308;
+  --foreground: #f6f4fb;
+  --card: #0c0914;
+  --card-foreground: #f6f4fb;
+  --popover: #0c0914;
+  --popover-foreground: #f6f4fb;
+  --primary: #f6f4fb;
+  --primary-foreground: #000000;
+  --secondary: #141021;
+  --secondary-foreground: #f6f4fb;
+  --muted: #141021;
+  --muted-foreground: #b3acc4;
+  --ring: rgb(139 92 246 / 0.6);
+  --border: rgb(255 255 255 / 0.08);
+  --input: rgb(255 255 255 / 0.14);
+  --color-hairline: rgb(255 255 255 / 0.08);
+  --color-hairline-strong: rgb(255 255 255 / 0.14);
+  --color-lift: #171229;
+  --header-h: 4rem;
+  --heading-weight: 500;
+  --heading-tracking: -0.03em;
+  --heading-stretch: 100%;
+
+  --color-violet: #8b5cf6;
+  --color-violet-strong: #7c3aed;
+  --color-violet-soft: #c4b5fd;
+  --color-violet-deep: #1e0f3a;
+  --color-focus: #8b5cf6;
+  --color-electric: #3b82f6;
+  --color-success: #86efac;
+  --color-danger: #fca5a5;
+  --accent: #1e0f3a;
+  --accent-foreground: #f6f4fb;
+  --destructive: #f87171;
+  --violet-rgb: 139 92 246;
+  --violet-strong-rgb: 124 58 237;
+  --glass-base: transparent;
+  --glass-tint: linear-gradient(180deg, rgb(24 17 42 / 0.7) 0%, rgb(11 8 20 / 0.78) 100%);
+  --glass-edge: var(--color-hairline);
+  --glass-highlight: rgb(243 239 233 / 0.05);
+  --glass-blur: blur(22px) saturate(1.35);
+
+  --figures: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ day and night */
+
+/* A section at dusk: starlight type on the deep blue sky behind it. Fixed
+   things (the header, the scroll clock) follow the section under them: the
+   home page's evening sets data-tone on <html>. Before it runs, a home page
+   starts at dusk. */
+.tone-dusk,
+:root:has([data-sky="hero"]) .follow-tone,
+:root[data-tone="dusk"] .follow-tone {
+  --color-canvas: var(--sky, #1d2645);
+  --color-fg-muted: #b9c1d1;
+  --color-fg-subtle: #9ea7ba;
+  --color-hairline: rgb(237 240 245 / 0.12);
+  --color-hairline-strong: rgb(237 240 245 / 0.22);
+}
+
+:root[data-tone="night"] .follow-tone {
+  --color-canvas: #06080f;
+  --color-fg: #edf0f5;
+  --color-fg-muted: #a9b1c2;
+  --color-fg-subtle: #8a93a6;
+  --color-hairline: rgb(237 240 245 / 0.09);
+  --color-hairline-strong: rgb(237 240 245 / 0.17);
+  --color-focus: #ffd39e;
+  --glass-base: rgb(9 12 22 / 0.74);
+  --glass-edge: rgb(255 255 255 / 0.1);
+}
+
+/* While the phone's booking bar is up, toasts sit above it. */
+:root[data-dock] {
+  --dock-h: 4.5rem;
+}
+
+@media (min-width: 48rem) {
+  :root[data-dock] {
+    --dock-h: 0px;
+  }
+}
+
+/* The home page paints its dusk before its script takes over: deep blue,
+   a warm glow along the horizon and behind the room. Keep these in step
+   with SKY.hero in components/evening/state.ts. */
+:root:has([data-sky="hero"]) {
+  --sky: #1d2645;
+  --horizon: rgb(214 118 96 / 0.26);
+  --zenith: rgb(104 132 220 / 0.3);
+  --sun: rgb(255 176 120 / 0.2);
+}
+
+/* ------------------------------------------------------------------ base */
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans antialiased;
+    background-color: var(--sky, var(--color-canvas));
+    -webkit-text-size-adjust: 100%;
+    /* Touch gets its own press states (btn-lamp, btn-outline, the cards),
+       not the browser's grey flash. */
+    -webkit-tap-highlight-color: transparent;
+    scroll-padding-top: calc(var(--header-h) + 1.5rem);
+    font-synthesis-weight: none;
+  }
+
+  body {
+    @apply text-fg;
+    text-rendering: optimizeLegibility;
+    overflow-x: clip;
+    font-variant-numeric: var(--figures);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-heading text-fg;
+    font-weight: var(--heading-weight, 500);
+    letter-spacing: var(--heading-tracking, -0.03em);
+    font-stretch: var(--heading-stretch, 100%);
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background: rgb(var(--lamp-rgb) / 0.9);
+    color: #120c05;
+  }
+
+  /* Sections that take focus after an in-page jump don't draw a ring. */
+  [tabindex="-1"]:focus {
+    outline: none;
+  }
+
+  a:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(1) opacity(0.6);
+    cursor: pointer;
+  }
+}
+
+/* ------------------------------------------------------------------ layout & type */
+
+@utility shell {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 76rem;
+  padding-inline: 1.25rem;
+
+  @media (min-width: 768px) {
+    padding-inline: 2rem;
+  }
+}
+
+/* The home page's wider frame. */
+@utility wrap {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 92rem;
+  padding-inline: 1.25rem;
+
+  @media (min-width: 768px) {
+    padding-inline: 2.5rem;
+  }
+}
+
+/* The hero line, on the room's screen: Archivo at its widest and light,
+   sized to the screen's box (.hero-screen, a container), so it is the
+   screen's picture at any size. --w (62–125) lets motion stretch it open. */
+@utility text-screen-hero {
+  font-family: var(--font-heading);
+  font-size: min(15cqh, 13.5cqw);
+  line-height: 0.88;
+  letter-spacing: -0.05em;
+  font-weight: 300;
+  font-stretch: calc(var(--w, 125) * 1%);
+  /* A faint dusk halo, so the dots behind each letter fall back. */
+  text-shadow: 0 0 0.2em rgb(13 18 36 / 0.5);
+
+  @media not all and (max-aspect-ratio: 85/100) {
+    font-size: min(17cqh, 10cqw);
+  }
+}
+
+/* The lead under it, on the screen too: kept bright over the dots, with a
+   closer halo than the headline's, and a little smaller on a short phone so
+   the words fit. */
+@utility text-screen-lead {
+  font-size: min(1.0625rem, 5.6cqh);
+  line-height: 1.6;
+  color: var(--color-fg);
+  text-shadow: 0 0 0.4em rgb(13 18 36 / 0.9), 0 0 1em rgb(13 18 36 / 0.6);
+
+  @media not all and (max-aspect-ratio: 85/100) {
+    font-size: clamp(1rem, 4.4cqh, 1.25rem);
+  }
+}
+
+@utility text-display {
+  font-family: var(--font-heading);
+  font-size: clamp(2.75rem, 0.9rem + 5.4vw, 7.5rem);
+  line-height: 0.9;
+  letter-spacing: -0.045em;
+  font-weight: 300;
+  font-stretch: calc(var(--w, 125) * 1%);
+}
+
+/* Section headlines. */
+@utility text-title {
+  font-family: var(--font-heading);
+  font-size: clamp(2.25rem, 1.15rem + 3.4vw, 5rem);
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  font-weight: 320;
+  font-stretch: calc(var(--w, 120) * 1%);
+}
+
+/* Panel titles, list items, the booking steps. */
+@utility text-subhead {
+  font-family: var(--font-heading);
+  font-size: 1.4375rem;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-weight: 420;
+  font-stretch: 112%;
+}
+
+/* Kept at its original metrics: the staff desk uses it too. */
+@utility text-heading {
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  font-weight: 500;
+}
+
+@utility text-lead {
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: var(--color-fg-muted);
+
+  @media (min-width: 768px) {
+    font-size: 1.1875rem;
+  }
+}
+
+/* Small quiet label above a value: sentence case, never a shouted eyebrow. */
+@utility text-label {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--color-fg-subtle);
+}
+
+/* Prices, points and counts: wide, light, tabular. */
+@utility text-figure {
+  font-family: var(--font-heading);
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  font-stretch: 118%;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Text link with an underline that draws away on hover and focus. */
+@utility link-line {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
+  padding-bottom: 2px;
+  transition:
+    background-size 0.5s var(--ease-out-expo),
+    color 0.3s ease;
+
+  &:hover {
+    background-size: 0% 1px;
+    background-position: 100% 100%;
+  }
+}
+
+/* Chapters pad for the header themselves, so a jump lands on their top edge
+   (cancels the page's scroll-padding, which Lenis and the browser both honour). */
+@utility chapter-anchor {
+  scroll-margin-top: calc(-1 * (var(--header-h) + 1.5rem));
+}
+
+@utility tnum {
+  font-variant-numeric: var(--figures, tabular-nums);
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ surfaces */
+
+/* Solid panel for content that sits on the page: lists, forms, tables. */
+@utility surface {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+}
+
+/* A card on the night: a hairline and a faint light from above. */
+@utility panel {
+  border: 1px solid var(--color-hairline);
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.045), rgb(255 255 255 / 0.012));
+}
+
+/* Frosted panel, only for what floats over the page. Colours come from
+   --glass-*, so the staff desk keeps its own (see :root:has(.desk)). */
+@utility glass {
+  background-color: var(--glass-base);
+  background-image: var(--glass-tint);
+  border: 1px solid var(--glass-edge);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 30px 80px -40px rgb(0 0 0 / 0.9);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* Live status dot: put on a span with a background colour. */
+@utility live-dot {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 9999px;
+    border: 1px solid currentColor;
+    color: inherit;
+    background: inherit;
+    opacity: 0.6;
+    animation: pulse-ring 2.4s var(--ease-out-expo) infinite;
+  }
+}
+
+/* The booking action, everywhere: a lamp-amber pill with ink type (10.9:1). */
+@utility btn-lamp {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--color-lamp);
+  color: var(--color-on-lamp);
+  font-weight: 600;
+  font-stretch: 108%;
+  box-shadow:
+    0 0 0 0 rgb(var(--lamp-rgb) / 0),
+    0 14px 34px -16px rgb(var(--lamp-rgb) / 0.95);
+  transition:
+    background-color 0.3s ease,
+    box-shadow 0.5s var(--ease-out-expo),
+    transform 0.5s var(--ease-out-expo);
+
+  &:hover {
+    background-color: #ffbf73;
+    box-shadow:
+      0 0 0 6px rgb(var(--lamp-rgb) / 0.16),
+      0 18px 44px -16px rgb(var(--lamp-rgb) / 1);
+  }
+
+  /* Pressed: it gives under the thumb, then springs back. */
+  &:active {
+    transform: scale(0.97);
+    transition-duration: 0.3s, 0.5s, 0.12s;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+}
+
+/* The quieter action beside it: a line that fills on hover. */
+@utility btn-outline {
+  color: var(--color-fg);
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+  font-weight: 500;
+  transition:
+    box-shadow 0.4s var(--ease-out-expo),
+    background-color 0.4s var(--ease-out-expo),
+    transform 0.5s var(--ease-out-expo);
+
+  &:hover {
+    box-shadow: inset 0 0 0 1px var(--color-fg);
+  }
+
+  &:active {
+    transform: scale(0.96);
+    background-color: rgb(var(--star-rgb) / 0.06);
+    transition-duration: 0.4s, 0.4s, 0.12s;
+  }
+}
+
+/* A press state for anything else you tap: cards, chips, steppers. */
+@utility press {
+  transition-property: transform, background-color, color, box-shadow, opacity;
+  transition-duration: 0.5s;
+  transition-timing-function: var(--ease-out-expo);
+
+  &:active {
+    transform: scale(0.97);
+    transition-duration: 0.12s;
+  }
+}
+
+/* ------------------------------------------------------------------ motion */
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.7;
+  }
+  80%,
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+/* ------------------------------------------------------------------ the evening (home) */
+
+@layer components {
+  /* A heading's line while it stretches open (see useLineReveal). */
+  .reveal-line {
+    font-stretch: calc(var(--w) * 1%);
+  }
+
+  /* The hero's lines open on first paint, before any script runs. */
+  .stretch-in {
+    display: block;
+    animation: stretch-in 1.6s var(--ease-out-expo) both;
+    animation-delay: calc(0.15s + var(--i, 0) * 0.09s);
+  }
+
+  .rise-in {
+    animation: rise-in 1.2s var(--ease-out-expo) both;
+    animation-delay: calc(0.45s + var(--i, 0) * 0.08s);
+  }
+
+  /* The horizon behind everything: a low light that changes with the hour. */
+  .sky-horizon {
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    background:
+      radial-gradient(42% 38% at var(--sun-at, 70% 56%), var(--sun, transparent), transparent 72%),
+      radial-gradient(120% 55% at 50% 112%, var(--horizon, transparent), transparent 70%),
+      radial-gradient(70% 40% at 85% -10%, var(--zenith, transparent), transparent 70%);
+    transition: opacity 0.6s ease;
+  }
+
+  /* On a tall screen the room sits high, and the sun with it. */
+  @media (max-aspect-ratio: 85/100) {
+    .sky-horizon {
+      --sun-at: 50% 30%;
+    }
+  }
+
+  /* The particle room, hours, cup and galaxy: one fixed canvas behind the page. */
+  .evening-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 1.2s var(--ease-out-expo);
+  }
+
+  .evening-canvas[data-ready] {
+    opacity: 1;
+  }
+
+  .evening-canvas canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  /* The clock on the rail steps aside while a chapter on it is pointed at or
+     focused from the keyboard. The rule names the clock as its subject:
+     Tailwind's group-has-* ends in a bare `*`, and Chromium then restyles the
+     whole page each time any :has() rule is checked, which a changing clock
+     or count does many times a second while scrolling. */
+  .clock-rail:has(a:hover, a:focus-visible) .rail-time {
+    opacity: 0;
+  }
+
+  /* Words over the moving particles get a pane of the sky behind them. On a
+     phone it is all but solid, since blurring a moving canvas costs every
+     frame; a mouse-driven screen gets the frosted glass. */
+  .sky-pane {
+    background-color: color-mix(in srgb, var(--sky, var(--color-canvas)) 90%, transparent);
+  }
+
+  @media (min-width: 48rem) and (hover: hover) {
+    .sky-pane {
+      background-color: color-mix(in srgb, var(--sky, var(--color-canvas)) 74%, transparent);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+  }
+
+  /* The room turns under a finger or a drag (see evening.tsx): sideways
+     drags turn it, while the page still scrolls and zooms as usual. */
+  [data-orbit] {
+    touch-action: pan-y pinch-zoom;
+  }
+
+  /* The hero: one pinned screen, held a fifth of a screen longer while the
+     camera pulls back out of the room's screen (hero.tsx). */
+  .hero {
+    height: 120svh;
+  }
+
+  /* The box the camera frames the room's screen to (evening.tsx measures
+     it). On a tall screen it runs from the top, under the header, leaving
+     room below for the unit under the screen (about 0.7 of the box again)
+     and the way in; on a short one, for the Book row only. On a wide screen
+     it is the whole screen, a little above the middle. */
+  .hero-screen {
+    container-type: size;
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: calc((100svh - 12.25rem) / 1.7);
+  }
+
+  @media (max-aspect-ratio: 85/100) and (max-height: 47.5rem) {
+    .hero-screen {
+      height: calc((100svh - 5.5rem) / 1.7);
+    }
+  }
+
+  @media not all and (max-aspect-ratio: 85/100) {
+    .hero-screen {
+      --screen-h: min(46svh, calc((100vw - 6rem) / 1.765));
+      inset-inline: auto;
+      left: 50%;
+      top: calc(37svh - var(--screen-h) / 2);
+      width: calc(var(--screen-h) * 1.765);
+      height: var(--screen-h);
+      margin-left: calc(var(--screen-h) * -0.8825);
+    }
+  }
+
+  /* The words on the screen: under the header on a tall screen, inside the
+     frame on a wide one. The scene scales and moves this layer with the
+     screen as the camera pulls back. */
+  .hero-words {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: calc(var(--header-h) + 0.25rem) 1.25rem 0.5rem;
+  }
+
+  @media (min-width: 768px) {
+    .hero-words {
+      padding-inline: 2.5rem;
+    }
+  }
+
+  @media not all and (max-aspect-ratio: 85/100) {
+    .hero-words {
+      padding: 6cqh 7cqw;
+      /* The picture darkens behind the words, as a title card's does, so
+         the lead reads over the denser grid of a big screen.  */
+      background: radial-gradient(ellipse 62% 58% at 34% 56%, rgb(13 18 36 / 0.55), rgb(13 18 36 / 0.2) 70%, transparent);
+    }
+  }
+
+  /* Without WebGL, the screen's dots in CSS behind the words. The rule's
+     subject is the dots, never a bare `*` (see .clock-rail). */
+  .hero-screen-dots {
+    display: none;
+    position: absolute;
+    inset: 0;
+    border-radius: 0.375rem;
+    background: radial-gradient(circle, rgb(120 156 255 / 0.4) 0 1.4px, transparent 1.9px) 50% 50% / 9px 9px;
+  }
+
+  :root:has(.evening-canvas[data-failed]) .hero-screen-dots {
+    display: block;
+  }
+
+  /* The way in, at the foot of the first screen; on a short phone only its
+     Book row (3.5rem, and 1.25rem under it), tonight's hours starting at the
+     fold. */
+  .hero-foot {
+    position: absolute;
+    inset-inline: 0;
+    top: 100svh;
+    translate: 0 -100%;
+  }
+
+  @media (max-aspect-ratio: 85/100) and (max-height: 47.5rem) {
+    .hero-foot {
+      translate: 0 -4.75rem;
+    }
+  }
+
+  /* Tonight in the hero: eight windows along the evening, lit amber where
+     the hour is free. */
+  .hour-window {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 2rem;
+    overflow: hidden;
+    border-radius: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-fg-subtle);
+    background: rgb(var(--star-rgb) / 0.05);
+    box-shadow: inset 0 0 0 1px rgb(var(--star-rgb) / 0.1);
+    transition:
+      background-color 0.4s ease,
+      color 0.4s ease,
+      box-shadow 0.5s var(--ease-out-expo),
+      transform 0.5s var(--ease-out-expo);
+  }
+
+  .hour-window[data-state="free"] {
+    color: var(--color-on-lamp);
+    background: var(--color-lamp);
+    box-shadow: 0 0 18px -5px rgb(var(--lamp-rgb) / 0.85);
+  }
+
+  .hour-window[data-state="taken"] {
+    color: rgb(var(--star-rgb) / 0.42);
+    text-decoration: line-through;
+    text-decoration-color: rgb(var(--star-rgb) / 0.3);
+  }
+
+  .hour-window[data-state="past"] {
+    opacity: 0.35;
+  }
+
+  .hour-window[data-state="loading"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.22), transparent);
+    animation: shimmer 1.4s ease-in-out infinite;
+  }
+
+  .group:focus-visible > .hour-window[data-state="free"],
+  .group:active > .hour-window[data-state="free"] {
+    transform: translateY(-2px);
+    box-shadow:
+      0 0 0 3px rgb(var(--lamp-rgb) / 0.22),
+      0 10px 22px -8px rgb(var(--lamp-rgb) / 0.95);
+  }
+
+  @media (hover: hover) {
+    .group:hover > .hour-window[data-state="free"] {
+      transform: translateY(-2px);
+      box-shadow:
+        0 0 0 3px rgb(var(--lamp-rgb) / 0.22),
+        0 10px 22px -8px rgb(var(--lamp-rgb) / 0.95);
+    }
+  }
+
+  /* The walk's lights on the scan. The scene places each over its part and
+     sets how far it shows (evening/scene.ts); a tap glides to the stop. */
+  .scene-spot {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 9999px;
+    visibility: hidden;
+    opacity: 0;
+    outline: none;
+    will-change: transform, opacity;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .scene-spot-dot {
+    position: relative;
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 9999px;
+    color: var(--color-lamp);
+    background: var(--color-lamp);
+    box-shadow: 0 0 14px rgb(var(--lamp-rgb) / 0.9);
+    transition: scale 0.4s var(--ease-out-expo);
+  }
+
+  .scene-spot-dot::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 9999px;
+    border: 1.5px solid currentColor;
+    animation: pulse-ring 2.4s var(--ease-out-expo) infinite;
+  }
+
+  .scene-spot-label {
+    position: absolute;
+    left: 50%;
+    top: calc(100% - 0.3rem);
+    translate: -50% 0;
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--color-fg);
+    background: rgb(6 8 15 / 0.6);
+    pointer-events: none;
+  }
+
+  .scene-spot:focus-visible .scene-spot-dot {
+    box-shadow:
+      0 0 0 3px var(--color-canvas),
+      0 0 0 5px var(--color-focus);
+  }
+
+  .scene-spot:active .scene-spot-dot {
+    scale: 1.3;
+  }
+
+  /* A light on a part out of view waits at the side of the screen as an
+     arrow, the way to turn to see it (the scene sets data-edge). */
+  .scene-spot-arrow {
+    display: none;
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    color: var(--color-lamp);
+  }
+
+  .scene-spot[data-edge] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    width: auto;
+    padding-inline: 0.625rem 0.875rem;
+    background: rgb(6 8 15 / 0.62);
+    box-shadow: inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.4);
+  }
+
+  .scene-spot[data-edge="right"] {
+    flex-direction: row-reverse;
+    padding-inline: 0.875rem 0.625rem;
+  }
+
+  .scene-spot[data-edge] .scene-spot-dot {
+    display: none;
+  }
+
+  .scene-spot[data-edge] .scene-spot-arrow {
+    display: block;
+  }
+
+  .scene-spot[data-edge="right"] .scene-spot-arrow {
+    rotate: 180deg;
+  }
+
+  .scene-spot[data-edge] .scene-spot-label {
+    position: static;
+    translate: none;
+    padding: 0;
+    background: none;
+    font-size: 0.8125rem;
+  }
+
+  .scene-spot[data-edge]:focus-visible {
+    box-shadow:
+      inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.4),
+      0 0 0 2px var(--color-canvas),
+      0 0 0 4px var(--color-focus);
+  }
+
+  /* The walk's words: every caption shares one cell and swaps as the stop
+     changes, never half there. Out of sight they are only see-through, so a
+     screen reader still finds them. */
+  .walk-caption {
+    opacity: 0;
+    transform: translateY(0.75rem);
+    transition:
+      opacity 0.35s ease,
+      transform 0.6s var(--ease-out-expo);
+  }
+
+  .walk-caption[data-state="before"] {
+    transform: translateY(-0.75rem);
+  }
+
+  .walk-caption[data-state="on"] {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+    transition-delay: 0.12s;
+  }
+
+  /* Each stop's photo develops: it uncovers from the top, settles, and one
+     line of the screen's blue scans down it. */
+  .walk-photo {
+    clip-path: inset(0 0 100% 0);
+    transition: clip-path 0.9s var(--ease-out-expo);
+  }
+
+  .walk-photo img {
+    transform: scale(1.12);
+    transition: transform 1.4s var(--ease-out-expo);
+  }
+
+  [data-state="on"] > .walk-photo {
+    clip-path: inset(0 0 0 0);
+    transition-delay: 0.1s;
+  }
+
+  [data-state="on"] > .walk-photo img {
+    transform: none;
+  }
+
+  .walk-scan {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-100%);
+    border-bottom: 2px solid rgb(var(--screen-rgb) / 0.95);
+    background: linear-gradient(to bottom, transparent 55%, rgb(var(--screen-rgb) / 0.2));
+  }
+
+  [data-state="on"] > .walk-photo .walk-scan {
+    animation: walk-scan 1.2s var(--ease-in-out-expo) 0.25s both;
+  }
+
+  /* How far round the room you are. */
+  .walk-seg {
+    position: relative;
+    flex: 1;
+    height: 0.25rem;
+    overflow: hidden;
+    border-radius: 9999px;
+    background: rgb(var(--star-rgb) / 0.14);
+  }
+
+  .walk-seg::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--color-lamp);
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+    transition: transform 0.6s var(--ease-out-expo);
+  }
+
+  .walk-seg[data-on]::after {
+    transform: none;
+  }
+
+  /* The games: the stage light takes the front game's colour, easing from
+     one to the next (--accent is registered as a colour below). */
+  .games-light {
+    transition: --accent 0.9s var(--ease-out-expo);
+  }
+
+  .games-light::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(45% 42% at 74% 52%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 72%);
+  }
+
+  @media (max-aspect-ratio: 85/100) {
+    .games-light::before {
+      background: radial-gradient(75% 38% at 50% 48%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 72%);
+    }
+  }
+
+  /* A game's card: a tinted window onto its sign in the particles behind.
+     Placed by depth before the script takes over (games.tsx, POSES). */
+  .deck-card {
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% 90%;
+    background:
+      radial-gradient(120% 65% at 100% 0%, color-mix(in srgb, var(--card-accent) 26%, transparent), transparent 62%),
+      linear-gradient(165deg, color-mix(in srgb, var(--card-accent) 12%, rgb(12 16 28 / 0.58)) 0%, rgb(7 9 16 / 0.7) 100%);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.12),
+      inset 0 1px 0 rgb(255 255 255 / 0.18),
+      0 40px 70px -36px rgb(0 0 0 / 0.95);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @media (min-width: 48rem) {
+    .deck-card {
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+    }
+  }
+
+  /* Only the front card says anything: the ones behind are panes of colour
+     peeking out, so no words show through the glass. */
+  .deck-card > * {
+    transition: opacity 0.45s ease;
+  }
+
+  .deck-card:not([data-front]) > * {
+    opacity: 0;
+  }
+
+  .deck-card[data-depth="0"] {
+    z-index: 40;
+  }
+
+  .deck-card[data-depth="1"] {
+    z-index: 30;
+    transform: translate(8%, 6px) rotate(4deg) scale(0.93);
+    opacity: 0.75;
+  }
+
+  .deck-card[data-depth="2"] {
+    z-index: 20;
+    transform: translate(15%, 12px) rotate(8deg) scale(0.86);
+    opacity: 0.4;
+  }
+
+  .deck-card[data-depth="far"] {
+    z-index: 0;
+    transform: translate(18%, 16px) rotate(10deg) scale(0.8);
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .deck-title {
+    font-family: var(--font-heading);
+    font-size: clamp(1.875rem, 1.2rem + 2.6vw, 2.625rem);
+    line-height: 0.92;
+    letter-spacing: -0.045em;
+    font-weight: 300;
+    font-stretch: 122%;
+    text-wrap: balance;
+  }
+
+  .deck-card[data-front] .deck-title {
+    animation: stretch-in 1.2s var(--ease-out-expo) both;
+  }
+
+  /* The game's sign in line, drawn in as its card comes to the front. */
+  .deck-sign path {
+    fill: none;
+    stroke: var(--card-accent);
+    stroke-width: 0.075;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1 2;
+    stroke-dashoffset: 0;
+  }
+
+  .deck-card[data-front] .deck-sign path {
+    animation: sign-draw 1.4s var(--ease-out-expo) 0.15s both;
+  }
+
+  .deck-tap {
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+
+  .deck-card[data-front] .deck-tap {
+    opacity: 1;
+  }
+
+  .deck-dot {
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 9999px;
+    background: rgb(var(--star-rgb) / 0.25);
+    transition:
+      width 0.5s var(--ease-out-expo),
+      background-color 0.5s ease;
+  }
+
+  .deck-dot-on {
+    width: 1.25rem;
+    background: var(--accent, var(--color-lamp));
+  }
+
+  /* Tonight's dial: its free hours are buttons, round the ring of points. */
+  .dial-hour {
+    position: absolute;
+    translate: -50% -50%;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 9999px;
+    font-family: var(--font-heading);
+    font-size: 1rem;
+    font-weight: 500;
+    font-stretch: 112%;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-lamp-soft);
+    background: rgb(var(--lamp-rgb) / 0.08);
+    box-shadow: inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.4);
+    outline: none;
+    transition:
+      background-color 0.35s ease,
+      color 0.35s ease,
+      box-shadow 0.45s var(--ease-out-expo),
+      scale 0.5s var(--ease-out-expo);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button.dial-hour {
+    cursor: pointer;
+  }
+
+  button.dial-hour:active {
+    scale: 0.92;
+  }
+
+  @media (hover: hover) {
+    button.dial-hour:not([data-lit]):hover {
+      background: rgb(var(--lamp-rgb) / 0.2);
+    }
+  }
+
+  .dial-hour[data-lit] {
+    color: var(--color-on-lamp);
+    background: var(--color-lamp);
+    box-shadow: 0 0 22px -4px rgb(var(--lamp-rgb) / 0.9);
+  }
+
+  .dial-hour[data-start] {
+    scale: 1.12;
+    box-shadow:
+      0 0 0 4px rgb(var(--lamp-rgb) / 0.22),
+      0 0 26px -2px rgb(var(--lamp-rgb) / 0.95);
+  }
+
+  button.dial-hour:focus-visible {
+    box-shadow:
+      0 0 0 3px var(--color-canvas),
+      0 0 0 5px var(--color-focus);
+  }
+
+  .dial-hour-off {
+    font-weight: 400;
+    color: var(--color-fg-subtle);
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .dial-hour-off[data-state="taken"] {
+    text-decoration: line-through;
+    text-decoration-color: rgb(var(--star-rgb) / 0.4);
+  }
+
+  .dial-hour-off[data-state="past"] {
+    opacity: 0.4;
+  }
+
+  /* Players and VR turns: tokens that light in a row up to the choice. */
+  .token {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 3rem;
+    border-radius: 1rem;
+    color: var(--color-fg-subtle);
+    background: rgb(var(--star-rgb) / 0.04);
+    box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+    cursor: pointer;
+    transition:
+      color 0.35s ease,
+      background-color 0.35s ease,
+      box-shadow 0.45s var(--ease-out-expo),
+      transform 0.4s var(--ease-out-expo);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .token[data-lit] {
+    color: var(--color-lamp);
+    background: rgb(var(--lamp-rgb) / 0.1);
+    box-shadow: inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.45);
+  }
+
+  .token[data-on] {
+    color: var(--color-on-lamp);
+    background: var(--color-lamp);
+    box-shadow: 0 0 20px -5px rgb(var(--lamp-rgb) / 0.85);
+  }
+
+  .token:has(:focus-visible) {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  .token:active {
+    transform: scale(0.95);
+    transition-duration: 0.35s, 0.35s, 0.45s, 0.12s;
+  }
+
+  @media (hover: hover) {
+    .token:not([data-on]):hover {
+      box-shadow: inset 0 0 0 1px rgb(var(--star-rgb) / 0.4);
+    }
+  }
+
+  /* The member pass on the home page, in 3D: two faces back to back. It
+     scales as one object with its stage (an @container): on a 21rem card an
+     em is 16px and the spacing unit 4px, as on the account page, so a small
+     phone shows the same card, smaller, rather than one that overflows. */
+  .pass-3d {
+    --pass-em: calc(100cqi / 21);
+    --pass-radius: calc(var(--pass-em) * 1.5);
+    --spacing: calc(var(--pass-em) / 4);
+    --radius-xl: calc(var(--pass-em) * 1.25);
+    --radius-2xl: calc(var(--pass-em) * 1.75);
+    position: relative;
+    font-size: var(--pass-em);
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+
+  .pass-front,
+  .pass-back {
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+  }
+
+  .pass-back {
+    position: absolute;
+    inset: 0;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: var(--pass-radius, 1.5rem);
+    color: #edf0f5;
+    background: linear-gradient(210deg, #141c33 0%, #0b1020 48%, #06080f 100%);
+    box-shadow:
+      0 50px 90px -40px rgb(0 0 0 / 0.9),
+      inset 0 0 0 1px rgb(255 255 255 / 0.1),
+      inset 0 1px 0 rgb(255 255 255 / 0.16);
+    transform: rotateY(180deg);
+  }
+
+  .pass-3d .pass-sheen {
+    transition: opacity 0.8s ease;
+  }
+
+  /* A Rookie's pass is matte: the sheen all but gone. */
+  .pass-3d[data-skin="rookie"] .pass-sheen {
+    opacity: 0.4;
+  }
+
+  /* Each tier's dress, over the card and under its words; one shows. */
+  .pass-skin {
+    position: absolute;
+    inset: 0;
+    z-index: -5;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.8s var(--ease-out-expo);
+  }
+
+  .pass-skin[data-on] {
+    opacity: 1;
+  }
+
+  /* Gamer: an amber edge, and the lamp's glow rising from a corner. */
+  .pass-skin-gamer {
+    background:
+      radial-gradient(80% 75% at 0% 100%, rgb(var(--lamp-rgb) / 0.36), transparent 70%),
+      linear-gradient(150deg, transparent 50%, rgb(var(--lamp-rgb) / 0.12));
+    box-shadow:
+      inset 0 0 0 1.5px rgb(var(--lamp-rgb) / 0.6),
+      inset 0 0 28px rgb(var(--lamp-rgb) / 0.16);
+  }
+
+  /* Elite: blue foil, finely lined, its shine sliding with the lean. */
+  .pass-skin-elite {
+    background:
+      linear-gradient(
+        115deg,
+        transparent calc(var(--sx, 30) * 1% - 28%),
+        rgb(var(--screen-rgb) / 0.42) calc(var(--sx, 30) * 1%),
+        transparent calc(var(--sx, 30) * 1% + 28%)
+      ),
+      repeating-linear-gradient(100deg, transparent 0 2px, rgb(var(--screen-rgb) / 0.1) 2px 3px),
+      radial-gradient(90% 85% at 100% 0%, rgb(var(--screen-rgb) / 0.34), transparent 70%);
+    box-shadow: inset 0 0 0 1.5px rgb(var(--screen-rgb) / 0.6);
+    mix-blend-mode: screen;
+  }
+
+  /* Galaxy Legend: holographic, its colours turning with the lean. */
+  .pass-skin-legend {
+    background:
+      repeating-linear-gradient(120deg, transparent 0 5px, rgb(255 255 255 / 0.05) 5px 6px),
+      conic-gradient(
+        from calc(var(--sx, 30) * 2.4deg) at 65% 35%,
+        rgb(var(--lamp-rgb) / 0.42),
+        rgb(79 227 160 / 0.3),
+        rgb(var(--screen-rgb) / 0.42),
+        rgb(255 236 210 / 0.3),
+        rgb(var(--lamp-rgb) / 0.42)
+      );
+    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.4);
+    mix-blend-mode: screen;
+  }
+
+  /* The tier rail: a dot per tier on a line; the marker rides the scroll
+     (--p, 0 to 1, from members.tsx) from the first dot to the last. */
+  .tier-rail {
+    --dot: 0.875rem;
+    position: relative;
+  }
+
+  .tier-rail::before,
+  .tier-rail::after {
+    content: "";
+    position: absolute;
+    top: calc(var(--dot) / 2 - 1px);
+    left: 12.5%;
+    right: 12.5%;
+    height: 2px;
+    border-radius: 1px;
+    pointer-events: none;
+  }
+
+  .tier-rail::before {
+    background: rgb(var(--star-rgb) / 0.14);
+  }
+
+  .tier-rail::after {
+    background: linear-gradient(90deg, rgb(var(--lamp-rgb) / 0.35), var(--color-lamp));
+    transform: scaleX(var(--p, 0));
+    transform-origin: 0 50%;
+  }
+
+  .tier-marker {
+    position: absolute;
+    top: calc(var(--dot) / 2);
+    left: calc(12.5% + var(--p, 0) * 75%);
+    z-index: 2;
+    width: 1.5rem;
+    height: 1.5rem;
+    translate: -50% -50%;
+    border-radius: 9999px;
+    box-shadow:
+      inset 0 0 0 1.5px var(--color-lamp),
+      0 0 18px rgb(var(--lamp-rgb) / 0.55);
+    pointer-events: none;
+  }
+
+  .tier-stop {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .tier-dot {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: var(--dot);
+    height: var(--dot);
+    border-radius: 9999px;
+    background: var(--sky, var(--color-canvas));
+    box-shadow: inset 0 0 0 1.5px rgb(var(--star-rgb) / 0.38);
+    transition:
+      background-color 0.45s ease,
+      box-shadow 0.45s ease;
+  }
+
+  .tier-stop[data-on] .tier-dot {
+    background: var(--color-lamp);
+    box-shadow: 0 0 12px rgb(var(--lamp-rgb) / 0.7);
+  }
+
+  .tier-stop-name {
+    color: var(--color-fg-muted);
+    transition: color 0.4s ease;
+  }
+
+  .tier-stop[aria-current] .tier-stop-name {
+    color: var(--color-fg);
+  }
+
+  @media (hover: hover) {
+    .tier-stop:hover .tier-stop-name {
+      color: var(--color-fg);
+    }
+  }
+
+  /* The cup's bracket, drawn up from the seats to the trophy when first seen
+     (pathLength 1: a dash as long as the line, then a gap). */
+  .cup-bracket path {
+    fill: none;
+    stroke: rgb(var(--star-rgb) / 0.3);
+    stroke-width: 0.35;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1 2;
+    stroke-dashoffset: 1.01;
+    transition: stroke-dashoffset 0.8s var(--ease-out-expo);
+    transition-delay: calc(var(--lvl, 0) * 0.3s);
+  }
+
+  .cup-bracket path[data-top] {
+    stroke: rgb(var(--lamp-rgb) / 0.75);
+  }
+
+  .cup-bracket[data-drawn] path {
+    stroke-dashoffset: 0;
+  }
+
+  .cup-seat {
+    display: block;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1.5px rgb(var(--star-rgb) / 0.35);
+    transition:
+      background-color 0.5s ease,
+      box-shadow 0.5s ease;
+  }
+
+  .cup-seat[data-taken] {
+    background: var(--color-lamp);
+    box-shadow: 0 0 12px rgb(var(--lamp-rgb) / 0.8);
+  }
+
+  /* The countdown's digits: each on a strip of 0 to 9 that rolls. */
+  .roll-digit {
+    display: inline-block;
+    height: 1em;
+    overflow: hidden;
+    line-height: 1;
+  }
+
+  .roll-strip {
+    display: flex;
+    flex-direction: column;
+    transform: translateY(calc(var(--d, 0) * -1em));
+    transition: transform 0.65s var(--ease-out-expo);
+  }
+
+  .roll-strip > span {
+    display: block;
+    height: 1em;
+    line-height: 1;
+    text-align: center;
+  }
+
+  /* The member pass: a sheen of lamp and screen light that follows the pointer. */
+  .pass-sheen {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background:
+      radial-gradient(55% 75% at calc(var(--sx, 30) * 1%) calc(var(--sy, 0) * 1%), rgb(255 255 255 / 0.2), transparent 70%),
+      linear-gradient(
+        115deg,
+        transparent 20%,
+        rgb(var(--lamp-rgb) / 0.22) calc(var(--sx, 30) * 1% - 10%),
+        rgb(var(--screen-rgb) / 0.22) calc(var(--sx, 30) * 1% + 10%),
+        transparent 80%
+      );
+    mix-blend-mode: screen;
+  }
+
+  /* The phone menu: the night comes down over the page. */
+  .menu-sheet {
+    transition:
+      clip-path 0.7s var(--ease-out-expo),
+      opacity 0.4s ease;
+    clip-path: inset(0 0 0 0 round 0);
+  }
+
+  .menu-sheet[data-starting-style],
+  .menu-sheet[data-ending-style] {
+    clip-path: inset(0 0 100% 0 round 0 0 2rem 2rem);
+  }
+
+  .menu-sheet[data-ending-style] {
+    opacity: 0;
+  }
+
+  .menu-item {
+    transition:
+      opacity 0.6s var(--ease-out-expo),
+      transform 0.8s var(--ease-out-expo);
+    transition-delay: calc(0.12s + var(--i, 0) * 0.05s);
+  }
+
+  .menu-sheet[data-starting-style] .menu-item {
+    opacity: 0;
+    transform: translateY(1.25rem);
+  }
+
+  .menu-sheet[data-ending-style] .menu-item {
+    transition-delay: 0s;
+    opacity: 0;
+  }
+
+  /* The page change: a ring of lamp light opening from where you clicked. */
+  .portal-ring {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    border-radius: 9999px;
+    box-shadow:
+      0 0 0 1px rgb(var(--lamp-rgb) / 0.85),
+      0 0 40px 6px rgb(var(--lamp-rgb) / 0.35);
+    opacity: 0;
+  }
+
+  /* The top of a page away from home: the screen's blue and the lamp, low. */
+  .night-glow {
+    background:
+      radial-gradient(55% 90% at 12% 0%, rgb(var(--screen-rgb) / 0.15), transparent 70%),
+      radial-gradient(40% 70% at 92% 0%, rgb(var(--lamp-rgb) / 0.08), transparent 70%);
+  }
+
+  /* The footer: on the home page a whole screen of midnight for the galaxy. */
+  :root:has([data-sky="hero"]) .site-footer {
+    min-height: 100svh;
+  }
+
+  :root:not(:has([data-sky="hero"])) .site-footer {
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  /* The name across the foot of the page, fading into the ground. Sized to
+     the width of its frame (a size container): the line is 8.39em long. */
+  .footer-name {
+    font-family: var(--font-heading);
+    font-size: calc(100cqi / 8.46);
+    line-height: 0.82;
+    font-weight: 200;
+    letter-spacing: -0.06em;
+    font-stretch: 125%;
+    white-space: nowrap;
+    margin-left: -0.05em;
+    padding-bottom: 0.14em;
+    background: linear-gradient(to bottom, var(--color-fg) 15%, rgb(var(--star-rgb) / 0.06) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* The 404's clock, and the night behind it. */
+  .clock-face {
+    display: block;
+    font-family: var(--font-heading);
+    font-size: min(clamp(5rem, 1rem + 16vw, 17rem), 30svh);
+    line-height: 0.85;
+    font-weight: 200;
+    letter-spacing: -0.06em;
+    font-stretch: 125%;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .clock-colon {
+    color: var(--color-lamp);
+    animation: blink 1.2s steps(1) infinite;
+  }
+
+  /* "pm", small and quiet beside the hour that can't be. */
+  .clock-suffix {
+    margin-left: 0.14em;
+    font-size: 0.2em;
+    font-weight: 400;
+    letter-spacing: 0;
+    font-stretch: 110%;
+    color: var(--color-fg-muted);
+  }
+
+  .not-found-sky {
+    background:
+      radial-gradient(1.5px 1.5px at 14% 24%, rgb(var(--star-rgb) / 0.8), transparent),
+      radial-gradient(1px 1px at 31% 71%, rgb(var(--star-rgb) / 0.6), transparent),
+      radial-gradient(1.5px 1.5px at 58% 16%, rgb(var(--star-rgb) / 0.7), transparent),
+      radial-gradient(1px 1px at 77% 48%, rgb(var(--star-rgb) / 0.55), transparent),
+      radial-gradient(1.5px 1.5px at 88% 82%, rgb(var(--star-rgb) / 0.7), transparent),
+      radial-gradient(1px 1px at 45% 90%, rgb(var(--star-rgb) / 0.5), transparent),
+      radial-gradient(90% 60% at 85% 115%, rgb(var(--screen-rgb) / 0.16), transparent 70%),
+      radial-gradient(60% 45% at 0% -10%, rgb(var(--lamp-rgb) / 0.09), transparent 70%);
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.15;
+  }
+}
+
+@keyframes stretch-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.35em);
+    font-stretch: 64%;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Not quite 0: the browser skips text painted at opacity 0 when it looks for
+   the page's largest paint, and the hero's lead (the largest) would then only
+   count at some unrelated repaint seconds after it has risen. */
+@keyframes rise-in {
+  from {
+    opacity: 0.01;
+    transform: translateY(1rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* One line of the screen's blue down a photo as it develops. */
+@keyframes walk-scan {
+  0% {
+    transform: translateY(-100%);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+    opacity: 0;
+  }
+}
+
+/* A sign's line drawn from its start (pathLength 1, dashes of 1 and 2). */
+@keyframes sign-draw {
+  from {
+    stroke-dashoffset: 1.01;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The games' stage light eases from one game's colour to the next. */
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgb(79 227 160);
+}
+
+/* On a phone the home page's visit section has just given the address, the
+   contacts and the hours: the footer leaves them to it. Outside the layers,
+   so it outranks the display utilities on those blocks. */
+@media (max-width: 47.99rem) {
+  :root:has([data-sky="hero"]) .footer-repeat {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ accessibility & print */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+  }
+
+  body {
+    color: #000000 !important;
+  }
+
+  /* When a ticket is open, print only the ticket. Hiding is inherited, so
+     the body hides and the ticket shows itself again. No rule here ends in a
+     bare `*` after :has(): Chromium counts print rules in the checks it runs
+     on screen too, and such a rule makes every :has() check there restyle
+     the whole page. */
+  body:has([data-print-area]) {
+    visibility: hidden;
+  }
+
+  [data-print-area] {
+    visibility: visible;
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+  }
+
+  [data-print-area],
+  [data-print-area] * {
+    color: #000000 !important;
+    background: transparent !important;
+    border-color: #cccccc !important;
+    box-shadow: none !important;
+  }
+}

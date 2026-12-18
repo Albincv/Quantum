@@ -1,24 +1,121 @@
 # Quantum Galaxy
 
-Booking website and local booking API for Quantum Galaxy gaming lounge.
+Booking website, member area, tournament arena and staff desk for Quantum Galaxy, a private PS5 and VR gaming room in Changanassery.
 
-## What it does
+## Project layout
 
-- Customers can register, sign in, check live availability, create and cancel bookings, and view their own bookings. Successful bookings show a printable ticket with the member name, session details, amount due at the lounge, and a booking-reference QR.
-- The player hub includes a QR membership pass, tier progress, achievements, session history, points ledger, redeemable rewards, and vouchers.
-- The member hub also features staff-published lounge promotions and announcements.
-- Members earn 10 XP per completed hour and a 50 XP bonus at every fifth completed visit. Tier savings are 5% at Gamer, 10% at Elite, and 15% at Galaxy Legend; GTA VI's special rate is not discounted.
-- Staff accounts land on a dedicated operations desk, where they can create walk-in member accounts, look up members by ID, phone, or booking reference, award documented bonus points, manage limited-use promo codes and member announcements, review GTA VI requests, check guests in, complete sessions, mark vouchers used, and update station status.
-- Staff can download a real `.xlsx` workbook with user, booking, loyalty-ledger, and voucher sheets. Password hashes and session tokens are excluded; the workbook contains customer personal data and should be stored securely.
-- GTA VI requests start on 19 November 2026 at ₹250/hour and can be booked up to 180 days ahead. They remain pending until staff approval and hold their PS5 time while awaiting review; approval rechecks the setup's availability.
-- Regular booking uses a date-first flow: select the session length and date, then view live start times, a selected/unavailable legend, and a visual breakdown of each consecutive slot. The date summary stays compact in the time step and has a back control.
-- Regular PS5 and VR sessions run 16:00–00:00; the gaming café is open 15:30–00:00. GTA VI release bookings have separate event hours and rules.
-- The standalone `/gta6` page has a live countdown and the same two-step date/time flow. GTA VI sessions run 10:00–00:00 with a 13:00–15:00 daily break; launch-day slots 10:00–13:00 and 17:00–19:00 are pre-booked.
-- Staff can create percentage or fixed-amount promo codes with a total redemption cap. Codes are validated when applied and their limits are enforced when a booking is placed; eligible codes can stack with membership savings, but not with GTA VI pricing.
-- The API stores accounts, reservations, and station availability in SQLite.
-- The booking rules reflect one PS5 setup with one screen and one VR setup. Each setup can have only one overlapping reservation at a time; PS5 and VR reservations can run concurrently.
+| Folder | What it is |
+| --- | --- |
+| `web/` | The website: a Next.js (App Router) app with Tailwind CSS. It serves every page and forwards `/api/*` requests to the backend. |
+| `backend/` | The booking API: Express with SQLite (`node:sqlite`). It owns accounts, bookings, loyalty, tournaments and the WhatsApp outbox. |
+| `scripts/run.mjs` | Starts the backend and the website together. |
 
-## Current prices and booking rules
+### Pages
+
+- `/` Home (`web/src/components/home`): one evening at the room, from four in the afternoon to midnight, read top to bottom. As you scroll, the sky behind the page goes from dusk (deep blue, with a warm glow low down and behind the room) through a violet dusk and the blue hour to night, and the header's colours and the browser's own bar follow it. One cloud of points behind the page (`web/src/components/evening`) becomes each section's picture in turn, and each section gives your hands one thing to do with it. It is laid out for phones first: the picture fills the top of the screen and the words and buttons sit within reach of a thumb. On wide screens a rail on the right edge marks the six chapters by the hour they stand for; hovering a mark names it, and clicking goes there.
+  1. **Hero**: "The room is yours tonight." The room's own screen, up close: a field of blue points from edge to edge with the headline and the lead on it as its picture, and under it the shelf with the console, the controllers and the games. On the first visit of a session the screen switches on like a TV: a bright line opens into the picture and flickers twice, in about a second; a touch or a scroll skips to the end. A tap sends a ripple through the screen's points from the finger, the points part round a mouse pointer, and tilting a phone moves the screen a little against the shelf. On wide screens the whole screen is framed, its picture darkening behind the words as a title card's does, with a line beside it saying what it is. Where the screen sits is a box in the page (`data-anchor="screen"`, `.hero-screen` in `globals.css`), and the scene frames the camera to it; without WebGL the box shows a CSS grid of dots behind the words. Beside "Book tonight", a chip books tonight's next free hour, and under it tonight's start hours stand as a row of windows, lit where the hour is free, live from the API: a free hour opens booking from that hour. Scrolling pulls the camera back out of the screen, across the rug, to stand behind the sofa, while the screen's points fly off to their places in the room, the farthest first. The words stay on the screen (the hero is a fifth of a screen taller, and its first screen is CSS `position: sticky`), shrinking with it as they fade; under reduced motion they only fade. Where the browser's bars leave a short screen, the first screen holds the screen and the Book row, and tonight's hours start just below it.
+  2. **The room** (`#room`): a look round the room from inside it. The section is tall, and its stage stays put while you scroll. It starts standing behind the sofa, the room whole, then sits on the middle seat facing the screen wall, and stands at the front of the rug to turn once round to the right: the VR corner, the seats, the drinks, and down at the four controllers. It rests at each stop, and a scroll that stops between two glides on to the nearer one, but never while a finger is down; a fast flick can't spin the room. The part of the room you are at lights up. A pane under the view (beside it on wide screens) says where you are and what is there, and shows the real photo, which develops with a blue scan line passing down it. At the first stop a light marks each part in view, and a part outside a phone's narrow view gets a marker at that edge of the screen instead; tapping either goes straight there. A drag looks round, the view following the finger and then turning back, and so does tilting a phone; an iPhone asks first, from a "Tilt to look round" button in the first pane (`home/use-tilt.ts`). Past the last stop the eyes come up to the screen and the camera goes up close to it as the games arrive, the room's points pouring into the first game's sign.
+  3. **Games** (`#games`): the library as a deck of cards. Throw the front card aside or flick it for the next game, drag the other way to pull the last one back, or use the arrows, the dots or the arrow keys. Behind the deck the points re-form into the front game's sign, sweeping in from the side the deck moved, and the light in the section takes the game's colour. A sign is a plain line drawing of what the game is about (a pitch, a ring, a track), never a game's logo or art (`home/signs.ts`); the front card draws the same lines in its corner. Tapping the front card, or "Book for …" under the deck, books the room for that game with its usual player count.
+  4. **Plan** (`#book`, with `#pricing` at its top): tonight as a dial of points, its free hours burning amber. The hours round the dial are buttons: tap a free hour to start there, a later one to play until then, and the start again to clear it; the hours you'd take light up on the ring. Taken and past hours are marked and can't be pressed. Players and VR turns are rows of tokens that light up to your choice, and the hours are a − / + stepper. The price, for the whole room, runs up or down to its new figure as the plan changes, with how it adds up underneath, and the button books exactly that plan. On Android each change gives a light tick under the thumb (not under reduced motion). Without WebGL the dial gives way to a row of start times.
+  5. **Members** (`#membership`): a level-up. The section is tall, and its stage stays put while you scroll through the four tiers, one step each: the pass changes its finish (Rookie matte, Gamer an amber edge, Elite a blue foil, Galaxy Legend holographic), the discount and the XP the tier takes count up, and the stars behind brighten. A tier on the rail is a tap away. The pass is a card you can hold (`home/pass-stage.tsx`): it leans toward the mouse, follows a finger dragged across it and follows the phone once tilt is allowed, and a sideways flick, a tap or "Turn it over" turns it to its back, which explains XP to a guest and shows a member's check-in code large. It scales as one object, so a small phone shows the same card, smaller. Signed in, the pass carries the member's name, @username, tier, member ID and check-in QR code (from `/api/me/qr`), the member's own tier on the rail reads "You're here", and the others show the pass as a "Preview". Guests see a sample pass and "Create a free account".
+  6. **The cup** (`#arena`): this month's cup. The points become the trophy, and the bracket's lines draw up to it from the seats, lit where a player has taken one. A single-elimination cup of up to 16 seats gets the bracket, other cups show their seats in rows, and a cup of more than 32 reads from the count alone. Beside it: the time left to the start, its digits rolling, ticking only while it is on screen ("Live now" or the winner once it has started or finished); then the start, entry, prize and format, the seats left, and the way into the Arena.
+  7. **Visit** (`#visit`): the map in a large frame, set to the night, with the address, the hours and the ways to reach the desk. On phones, Directions, Call and WhatsApp are three large buttons under the address.
+
+  The footer is midnight: the points become a galaxy, and the page ends on the name in large type. On the home page on phones it leaves out the hours and contacts that Visit has just shown, and its links sit in two columns.
+
+  On phones, once the hero's "Book tonight" has scrolled away, a bar along the bottom keeps Book one tap away with tonight's next free hour beside it. It steps aside for the footer and for a section's own booking button (marked `data-dock-hide`), and toasts rise above it (`home/book-bar.tsx`).
+
+  The scene is plain three.js (`evening/scene.ts`): one point cloud in one draw call, loaded after the page as its own chunk. The shapes (`evening/shapes.ts`) are built one at a time, handing the browser a turn between them, so the page stays responsive while the scene loads. The room is laid out in metres and scanned into points in sparse rows, like a LiDAR sweep, with its edges drawn firmly so the room's box reads before its contents. It is seen from inside, at eye level: each view is an eye, a direction and a lens (`evening/state.ts`), wider on a phone held upright, and shifted off centre so the view sits in the space the room's pane leaves; there each point is sized by how far away it really is. Through the dusk the points are crisp dots of warm light; after dark they soften into points of light that twinkle. The screen's points can glow screen blue and light the floor and sofa near them, a second shape can blend in for the games' signs, and the points spiral up into the trophy. The scroll controller (`evening/evening.tsx`) writes what the scene should show into plain objects in `evening/state.ts`, among them the camera's place on the walk and the phone's tilt, and the scene reads them every frame, so scrolling never re-renders React. The scene in turn places the walk's lights and the dial's hours over its points. The tall sections stay put with CSS `position: sticky`; ScrollTrigger only reads how far through them you are. Phones get fewer points. Without WebGL the page reads the same, just without the points. Under reduced motion the points don't drift or gather, and each shape swaps for the next instead of morphing.
+- `/arena` Tournaments: each cup's bracket, players, live and upcoming matches, hall of fame and XP leaders. Members can join, check in and withdraw here.
+- `/player` Member area. It needs a signed-in account and is hidden from search engines. Pages:
+  - `/player` overview
+  - `/player/bookings` upcoming sessions, waitlist and history
+  - `/player/rewards`
+  - `/player/tournaments`
+  - `/player/referrals`
+  - `/player/settings`
+- `/staff` Staff desk. It is a bare tool with its own staff sign-in and none of the customer site's header, footer, drawer or booking flow. Member accounts are refused there. A staff account that opens any customer page is sent straight to the desk. It is hidden from search engines.
+
+Booking opens as a full-screen overlay from any page (`web/src/components/modals/booking-modal.tsx`) with everything on one sheet (`web/src/components/booking/booking-studio.tsx`): players, hours, the day, a start time from the live schedule and any VR turns. The evening adds up beside the choices, with one button to confirm; on phones the total and that button stay in a bar at the bottom. Confirming before choosing a time brings the times into view and says so. Confirming while signed out opens the account dialog, and once the guest has signed in or created an account the booking goes through without a second tap. A taken time can be tapped to join its waitlist. Moving a booking shows only the day and the time.
+
+The account dialog (`web/src/components/modals/auth-dialog.tsx`) opens on "Create account" on a device that has never signed in and on "Sign in" on one that has. Creating an account asks for name, phone, email and password. The handle, avatar and invite code are folded away as optional: a blank handle is made from the name, and a handle that is taken keeps that part open with the button held until it is changed.
+
+The top bar and the profile drawer appear on every page. The drawer lets members edit their profile and shows their membership pass, points and links into the member area. New members see a short guided intro the first time they sign in on a device. It waits until the booking sheet, the ticket, the pass and the drawer are closed, and they can replay it from Settings. On phones the menu opens full screen over the night sky, with the links in large type and Book and the account link within reach of a thumb (`mobile-menu.tsx`). The footer has the opening hours, the links and the contacts, then the name across the full width and "Back to top". A link that leads nowhere shows a clock reading 13:00 pm, "This hour doesn't exist.", with the way home and a link to plan a night (`app/not-found.tsx`).
+
+### Look and motion
+
+- Font: Archivo for the whole customer site, loaded with `next/font` with its width axis. Headlines are set wide and light; text keeps the normal width. The staff desk keeps Geist, restored in `web/src/app/staff/layout.tsx`.
+- Colours and type utilities (`text-screen-hero`, `text-title`, `text-lead` and others) are in `web/src/app/globals.css`. The colours follow the evening. The first three sections (`.tone-dusk`) sit on a deep blue dusk (#1d2645 in the hero, #19213e in the room, turning violet #1b1a39 by the games) with starlight #edf0f5 text (muted #b9c1d1, quieter #9ea7ba), and after dark the page is night #06080f. Two lights carry meaning: lamp amber #ffb054 marks booking actions (`btn-lamp`), free hours, the cup and earned perks, and screen blue #6f9cff marks information and links. A chosen option is a white pill. Fixed parts such as the header take the tone of the section under them (`.follow-tone`, set through `html[data-tone]`). The staff desk keeps its own palette through the `:root:has(.desk)` block in the same file.
+- Phones first: custom variants in `globals.css` shape the layout. `tall:` is a screen taller than it is wide (width under 85% of height): a phone held upright or a tablet in portrait; the scene makes the same test. `short:` is a tall screen under 760 px high, which is most phones with the browser's bars showing. `wide:` is every other screen, where the tall sections put their words beside the picture. Buttons press in slightly under a finger (`press`, `btn-lamp`, `btn-outline`).
+- Surfaces, in the same file: `panel` (a hairline edge over a faint light) for the member area, the Arena and the booking summary, and `sky-pane` (in the sky's own colour) behind text that sits over the points: solid on phones, where a blur over the moving points costs too much, and frosted on wide screens with a mouse. The header has no bar of its own. Once the page has moved, a veil of the page's colour with a soft blur fades in behind it. Its logo and last button sit on the same edges as the content. On the home page it slides away while you scroll down and comes back as soon as you scroll up.
+- Scrolling on the customer site is smoothed by Lenis (`web/src/components/smooth-scroll.tsx`), driven by the GSAP ticker so ScrollTrigger stays in step. It stops while a dialog has the page locked, dialogs and nested lists scroll natively, and in-page links (`SmoothLink`) glide to their section. Arriving from another page on a link such as `/#pricing`, `HashLanding` lands on the section once the page has its full height. Smooth scrolling is off for reduced motion.
+- Moving between the home page, the Arena and the member area, the new page opens as a circle from the point you clicked (from the chosen link when you use the keyboard), with a ring of light at its edge (`web/src/app/(site)/template.tsx`). Moving between member pages keeps still, and so does everything under reduced motion.
+- Animation uses GSAP with `@gsap/react` (ScrollTrigger and SplitText), registered in `web/src/lib/gsap.ts`. Section headlines rise line by line out of a mask and open to their full width (`useLineReveal` in `web/src/components/motion/reveal.tsx`); each one is split into lines a screen before it arrives rather than all at once while the page opens. The hero's own entrance is CSS (`rise-in`), and it starts at 1% opacity rather than 0, because browsers skip text painted at opacity 0 when they time the page's largest paint. Everything runs inside `useGSAP`, so it is cleaned up when a component unmounts. Decorative layers never take a click. Every animated component checks `prefers-reduced-motion`, and pointer effects only run on devices with a mouse.
+- Keeping scrolling smooth on phones: a rule with `:has()` names the element it styles. Tailwind's `group-has-*` and `peer-has-*`, and any selector that ends in a bare `*` after `:has()` (print rules count too), make Chromium restyle the whole page each time a `:has()` rule is checked, which a changing clock or counter does many times a second. For the same reason, a value written on `<html>` restyles every element: only `--sky` is written there, in whole channels so it changes rarely, while the glow's colours are written on the horizon element that uses them.
+- Times use the 12-hour clock on the customer site, the staff desk and the WhatsApp messages to members: "4 pm", "3:30 pm", and "midnight" for the end of a session that runs to 00:00. The site and desk use `formatTime12`, `formatTimeRange12` and `formatStampLabel12` in `web/src/lib/format.ts`; the backend messages use `time12` and `endTime12` in `backend/db.js`. Only the wording changes: the API, the database and the booking code keep "HH:MM" 24-hour times. The desk picks a walk-in start from a list of the opening hours, which still sends "HH:MM".
+- Photos: the room's five photos are in `web/src/assets/room`, crops of the originals in `Pics/` in their own colours, with location data and colour profiles removed. Import new photos from that folder so Next.js makes their blurred placeholder. The drinks photo is shaken, so it is shown small until a sharper one replaces it (`small` on its stop in `home/room.tsx`).
+
+## Run locally
+
+Requirements: Node.js 22.13 or later. From the project root, install once:
+
+```powershell
+npm run install:all
+```
+
+Then start both servers:
+
+```powershell
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000). The backend runs on port 4000 in watch mode; leave the terminal open while you use the site.
+
+For a production-style run:
+
+```powershell
+npm run build
+npm start
+```
+
+The website reaches the backend through the `BACKEND_URL` setting, which defaults to `http://127.0.0.1:4000`. Next.js fixes this address when the site is **built**, so set `BACKEND_URL` before `npm run build` if the backend lives elsewhere. Setting it only at `npm start` has no effect.
+
+Only one backend should listen on port 4000. If another copy of the project is running there too, requests can go to either backend and land in the wrong database.
+
+If PowerShell reports that `npm` is not recognized, add your Node.js installation folder (commonly `C:\Program Files\nodejs\`) to `PATH`, then open a new terminal.
+
+### Database
+
+The API creates `backend/data/lounge.db` on first run. It seeds the two stations and the monthly cups but no customer accounts, and it keeps existing database files when it starts. To run against a separate database, for example for testing, set `QUANTUM_GALAXY_DB_PATH` to another file before starting the backend.
+
+Keep the database file private and back it up regularly. Do not expose the local server as a public production deployment without HTTPS, proper hosting, database backups and controlled operational access.
+
+### Staff accounts
+
+Customers create their own accounts from the site. To give staff access to an account you control, register it first. Then run this from the `backend` folder, replacing the email:
+
+```powershell
+node -e "const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync('data/lounge.db'); console.log('Staff accounts updated:', db.prepare('UPDATE users SET role=? WHERE email=?').run('staff', process.argv[1]).changes)" staff@example.com
+```
+
+## How the lounge works
+
+- **One room, one group.** The venue is one private room with a PlayStation 5 and a VR headset. Every booking takes the whole room for a PS5 session; VR is added to that session in turns, never booked on its own. A full slot offers a "Notify me" waitlist entry. When a booking is cancelled, every member waiting for that date gets a WhatsApp offer, and the offer is held for two hours.
+- **Booking.** Members choose players and length, add up to four VR turns if they want them, then a date and a free start time. Successful bookings show a printable ticket with a booking-reference QR, a calendar file and directions. Members can move or cancel upcoming sessions from their bookings page. The home page also lists tonight's free one-hour start times without signing in.
+- **Discounts.** Membership tiers take 5% (Gamer), 10% (Elite) or 15% (Galaxy Legend) off. On top of that, a booking can use either one staff promo code or one referral coupon, not both.
+- **Loyalty.** Each completed booking earns 10 lifetime XP and 10 spendable points per hour of the session. VR turns happen inside the session, so they add no XP or points. Every fifth completed booking adds 50 XP and 50 points. XP sets the membership tier; spending points never reduces XP. Points buy rewards, which become coded vouchers that staff mark as used. Vouchers expire after 90 days, and each reward can be claimed once per member. The launch reward is a ₹50 suite credit for 100 points.
+- **Referrals.** Each member has a referral code. A referral counts once the friend completes their first session. At 6 counted referrals the referrer earns a ₹150 coupon, and at 12 a ₹300 coupon.
+- **Tournaments.** Monthly cups with registration, a capacity-based waitlist, check-in before the start, a generated bracket and match results. Winners join the hall of fame.
+- **Staff desk.** Staff can:
+  - see today's sessions, check guests in, complete sessions (this confirms payment and awards points) and cancel bookings
+  - create walk-in accounts, which return a temporary password
+  - look up members by ID, phone or booking reference, and award documented bonus XP and points
+  - manage rewards, promo codes, announcements, café stock, stations and the WhatsApp outbox
+  - run tournament registration, brackets and results
+  - download an `.xlsx` export
+- **Export.** The workbook has user, booking, loyalty-ledger, voucher and reward sheets. Password hashes and session tokens are excluded, but it contains customers' personal data, so store it securely.
+
+## Prices and booking rules
 
 | Service | Price | Booking length |
 | --- | ---: | --- |
@@ -26,38 +123,50 @@ Booking website and local booking API for Quantum Galaxy gaming lounge.
 | PS5, 2 players | ₹300/hour | 1–8 hours |
 | PS5, 3 players | ₹360/hour | 1–8 hours |
 | PS5, 4 players | ₹400/hour | 1–8 hours |
-| VR | ₹100 per 20 minutes | 20-minute increments, up to 4 hours |
-| GTA VI pre-booking | ₹250/hour | 1–9 hours, from 19 November 2026 up to 180 days ahead; staff approval required |
+| VR add-on | ₹80 per turn | 15-minute turns, 0–4 per PS5 booking |
 
-Regular bookings are offered from 16:00 to midnight, up to 180 days ahead. PS5 sessions are capped at eight hours so they end by closing; VR remains capped at four hours. GTA VI release bookings instead run 10:00–00:00, with a 13:00–15:00 daily break and additional launch-day booked intervals. The gaming café is open 15:30–00:00. Contact the lounge on WhatsApp or by calling 9037004160, or visit Instagram at `@quantumgalaxy.in`. Online payment and automated WhatsApp booking confirmations are not configured; ticket amounts are due at the lounge.
+The price of a booking is the PS5 rate for the group times the hours, plus ₹80 for each VR turn. For example, three players for two hours with two VR turns pay ₹720 + ₹160 = ₹880. VR turns are played during the session, so they must fit inside it, and they do not change the start or end time. Older VR-only bookings still show and can be moved or cancelled, but new VR-only bookings and waitlist entries are refused. Member discounts apply to the whole amount, VR included.
 
-## Run locally
+Sessions run 16:00 to midnight and can be booked up to 180 days ahead. The café is open 15:30 to midnight. Payment is taken at the lounge, not online. Contact the lounge on WhatsApp or by phone at +91 90370 04160, or on Instagram at `@quantumgalaxy.in`.
 
-Requirements: Node.js 22.13 or later.
+## WhatsApp messages
 
-In PowerShell from the project directory:
+The server writes messages for the full booking lifecycle:
+- booking confirmation
+- a 3-hour reminder
+- check-in
+- payment and points
+- cancellation
+- waitlist offers
+- referral milestones
+- a post-session review request
+
+Each message is created at most once per booking and lands in the staff outbox, where staff can open it in WhatsApp and mark it sent. To have the server send them automatically through the WhatsApp Cloud API, set these before starting the backend:
 
 ```powershell
-cd backend
-npm start
+$env:WHATSAPP_TOKEN="<WhatsApp Cloud API access token>"
+$env:WHATSAPP_PHONE_NUMBER_ID="<phone number ID>"
 ```
 
-Open [http://localhost:4000](http://localhost:4000). The API creates `backend/data/lounge.db` on first run and seeds the two physical stations, but does not create sample customer accounts. Existing database files are preserved when the server starts.
+`GET /api/health` reports `whatsapp_delivery: live` when both are set, or `outbox` when they are not.
 
-Customers can create an account from the site. To grant staff access to an account you control, first register it, then run this from the `backend` directory, replacing the email:
+## API overview
 
-```powershell
-node -e "const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync('data/lounge.db'); console.log('Staff accounts updated:', db.prepare('UPDATE users SET role=? WHERE email=?').run('staff', process.argv[1]).changes)" staff@example.com
-```
+All routes live under `/api` on the backend.
 
-Keep the database file private and back it up regularly. Do not use the local server as a public production deployment without configuring HTTPS, production hosting, database backups, and appropriate operational access.
-
-## Main API routes
-
-- `GET /api/health`, `/api/stations`, `/api/availability`
-- `POST /api/auth/register`, `/api/auth/login`, `/api/auth/logout`
-- `GET /api/me`, `/api/me/bookings`, `/api/me/qr`
-- `POST /api/bookings`, `POST /api/bookings/:id/cancel`, `GET /api/me/bookings/:id/qr`, `POST /api/promo-codes/validate`
-- Staff-only: `GET /api/admin/overview`, `POST /api/admin/members/walkin`, `POST /api/admin/scan`, `POST /api/admin/members/:id/bonus`, `POST /api/admin/promo-codes`, `POST /api/admin/promotions`, `POST /api/admin/gta6/:id/approval`, `GET /api/admin/export.xlsx`, and booking/station status updates
-
-The browser app is served by the same Express server. Opening `index.html` directly does not provide the API-backed booking experience.
+- **Public:**
+  - `GET /health`, `/stations`, `/availability`, `/open-tonight`, `/username-available`, `/tournaments`, `/tournaments/:id`
+  - `POST /auth/register`, `/auth/login`, `/auth/logout`
+- **Members:**
+  - `GET /me`, `/me/bookings`, `/me/waitlist`, `/me/ledger`, `/me/referrals`, `/me/tournaments`, `/me/qr`, `/me/bookings/:id/qr`
+  - `POST /me/profile`, `/me/referrals/apply`, `/bookings`, `/bookings/:id/cancel`, `/bookings/:id/reschedule`, `/waitlist`, `/waitlist/:id/cancel`, `/promo-codes/validate`, `/coupons/validate`, `/rewards/redeem`, `/tournaments/:id/join`, `/tournaments/:id/withdraw`, `/tournaments/:id/check-in`
+- **Staff:** everything under `/admin`:
+  - overview
+  - walk-ins
+  - scan and lookup
+  - booking, station, peripheral and café updates
+  - rewards, promo codes, promotions and vouchers
+  - bonus awards
+  - tournaments, brackets and matches
+  - notifications
+  - `GET /admin/export.xlsx`
