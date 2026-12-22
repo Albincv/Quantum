@@ -1,7 +1,7 @@
 {
   "name": "quantum-galaxy-lounge",
   "private": true,
-  "description": "Quantum Galaxy lounge Next.js frontend and Express/SQLite booking API",
+  "description": "Quantum Galaxy lounge Next.js frontend and Express/PostgreSQL booking API",
   "scripts": {
     "dev": "node scripts/run.mjs dev",
     "build": "npm --prefix web run build",

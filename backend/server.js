@@ -7,6 +7,7 @@ const QRCode = require('qrcode');
 const ExcelJS = require('exceljs');
 
 const dbApi = require('./db');
+const { createQueue, close: closeDatabase } = require('./pg');
 const tournamentApi = require('./tournaments');
 
 const {
@@ -17,7 +18,7 @@ const {
 } = tournamentApi;
 
 const {
-  db, seeded, fail, todayISO, nowStamp, publicUser, hashPassword, verifyPassword, TIERS,
+  db, init, state, isUniqueViolation, fail, todayISO, nowStamp, publicUser, hashPassword, verifyPassword, TIERS,
   nid, nextMemberId, refreshStations, availability, priceBooking, createBooking, rescheduleBooking, setBookingStatus, redeem,
   listRewards, memberRewards, saveReward, markVoucherUsed, expireOpenVouchers, loyaltySummary,
   createSession, userFromToken, ticketText, physicalStations,
@@ -30,6 +31,41 @@ const {
 const app = express();
 const PORT = process.env.PORT || 4000;
 const attempts = new Map();
+
+// One request at a time. With SQLite every query blocked the process, so a request
+// ran start to finish before the next began. Postgres queries wait on the network,
+// and two requests could interleave between a check and its write: two bookings for
+// one hour, a promo code used past its limit. So each route's handlers, the sign-in
+// check included, run through one queue, and so does the notification timer.
+const serial = createQueue();
+
+// Runs a route's handlers in order. Resolves true if the last one passed the
+// request on with next(), false once a handler has answered.
+async function runHandlers(handlers, req, res) {
+  for (const handler of handlers) {
+    let passed = false;
+    let failure = null;
+    await handler(req, res, (error) => {
+      if (error) failure = error;
+      else passed = true;
+    });
+    if (failure) throw failure;
+    if (!passed) return false;
+  }
+  return true;
+}
+
+for (const method of ['get', 'post', 'delete']) {
+  const register = app[method].bind(app);
+  app[method] = (route, ...handlers) => {
+    if (handlers.length === 0) return register(route); // app.get(name) reads a setting
+    return register(route, (req, res, next) => {
+      serial(() => runHandlers(handlers, req, res)).then((passed) => {
+        if (passed) next();
+      }, (error) => next(error));
+    });
+  };
+}
 
 app.disable('x-powered-by');
 app.use(cors());
@@ -48,15 +84,15 @@ function tokenFrom(req) {
   return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
 }
 
-function requireUser(req, res, next) {
-  const user = userFromToken(tokenFrom(req));
+async function requireUser(req, res, next) {
+  const user = await userFromToken(tokenFrom(req));
   if (!user) return res.status(401).json({ error: 'Sign in to continue.' });
   req.user = user;
   next();
 }
 
-function requireStaff(req, res, next) {
-  requireUser(req, res, () => {
+async function requireStaff(req, res, next) {
+  await requireUser(req, res, () => {
     if (req.user.role !== 'staff') return res.status(403).json({ error: 'Staff desk only.' });
     next();
   });
@@ -118,67 +154,67 @@ function validDate(value) {
   return value;
 }
 
-function freshUser(id) {
-  return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+async function freshUser(id) {
+  return await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 }
 
 // Generates the 3-hour reminder and post-session follow-up, then (only when
 // WhatsApp Cloud API keys are configured) sends anything still queued.
-function maintainNotifications() {
+async function maintainNotifications() {
   try {
-    dispatchDueNotifications();
+    await dispatchDueNotifications();
     flushQueuedNotifications().catch((error) => console.error('WhatsApp delivery failed:', error.message));
   } catch (error) {
     console.error('Notification loop failed:', error.message);
   }
 }
 
-app.get('/api/health', (req, res) => {
-  refreshStations();
-  maintainNotifications();
+app.get('/api/health', async (req, res) => {
+  await refreshStations();
+  await maintainNotifications();
   const counts = {
-    members: db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get().n,
-    stations: physicalStations().length,
-    open_reservations: db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE status IN ('Confirmed', 'Checked-in')`).get().n,
-    notifications: notificationCounts()
+    members: (await db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get()).n,
+    stations: (await physicalStations()).length,
+    open_reservations: (await db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE status IN ('Confirmed', 'Checked-in')`).get()).n,
+    notifications: await notificationCounts()
   };
   res.json({
     status: 'online',
     service: 'Quantum Galaxy desk',
     today: todayISO(),
-    seeded,
+    seeded: state.seeded,
     whatsapp_delivery: whatsappDeliveryConfigured() ? 'live' : 'outbox',
     counts
   });
 });
 
-app.get('/api/stations', (req, res) => {
-  refreshStations();
-  const stations = physicalStations().map(({ id, station_code, station_name, hardware_type, status, display_specs }) => ({
+app.get('/api/stations', async (req, res) => {
+  await refreshStations();
+  const stations = (await physicalStations()).map(({ id, station_code, station_name, hardware_type, status, display_specs }) => ({
     id, station_code, station_name, hardware_type, status, display_specs
   }));
   res.json(stations);
 });
 
-app.get('/api/availability', (req, res) => {
-  refreshStations();
-  maintainNotifications();
+app.get('/api/availability', async (req, res) => {
+  await refreshStations();
+  await maintainNotifications();
   const date = validDate(req.query.date);
   if (!date) throw fail(400, 'Choose a date.');
-  res.json(availability({
+  res.json(await availability({
     date,
     hardwareId: req.query.hardware,
     durationMinutes: Number(req.query.duration_minutes || Number(req.query.duration || 2) * 60)
   }));
 });
 
-app.get('/api/open-tonight', (req, res) => {
-  refreshStations();
-  maintainNotifications();
-  res.json(openTonight());
+app.get('/api/open-tonight', async (req, res) => {
+  await refreshStations();
+  await maintainNotifications();
+  res.json(await openTonight());
 });
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   limit(`register:${req.ip}`);
   const name = clean(req.body.name, 80);
   const email = clean(req.body.email, 150).toLowerCase();
@@ -194,123 +230,123 @@ app.post('/api/auth/register', (req, res) => {
   if (requestedUsername && !validUsername(requestedUsername)) {
     throw fail(400, 'Usernames use 3–18 letters, numbers, or underscores.');
   }
-  if (requestedUsername && usernameTaken(requestedUsername)) throw fail(409, 'That username is already taken. Try another one.');
+  if (requestedUsername && await usernameTaken(requestedUsername)) throw fail(409, 'That username is already taken. Try another one.');
   if (!AVATARS.includes(avatar)) throw fail(400, 'Choose one of the available avatars.');
   const requestedReferral = clean(req.body.referral_code, 24).toUpperCase();
   const referrer = requestedReferral
-    ? db.prepare('SELECT id FROM users WHERE referral_code = ? COLLATE NOCASE').get(requestedReferral)
+    ? await db.prepare('SELECT id FROM users WHERE lower(referral_code) = lower(?)').get(requestedReferral)
     : null;
   if (requestedReferral && !referrer) {
     throw fail(400, 'That invite code was not found. Check it with the friend who invited you.');
   }
-  const username = requestedUsername || uniqueUsername('', name);
+  const username = requestedUsername || await uniqueUsername('', name);
   try {
     const id = nid('usr');
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (
         id, name, email, phone, password_hash, role, membership_tier, loyalty_points, tier_points,
         member_id, username, avatar, total_visits, hours_played, lifetime_spending, created_at, referral_code
       ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, ?, ?, 0, 0, 0, ?, ?)
-    `).run(id, name, email, phone, hashPassword(password), nextMemberId(), username, avatar, todayISO(), newReferralCode());
+    `).run(id, name, email, phone, hashPassword(password), await nextMemberId(), username, avatar, todayISO(), await newReferralCode());
   } catch (error) {
-    if (String(error.message).includes('UNIQUE')) throw fail(409, 'An account with that email or phone already exists.');
+    if (isUniqueViolation(error)) throw fail(409, 'An account with that email or phone already exists.');
     throw error;
   }
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (referrer) applyReferralCode(user.id, requestedReferral);
-  const linked = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
-  res.status(201).json({ token: createSession(linked.id), user: publicUser(linked) });
+  const user = await db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (referrer) await applyReferralCode(user.id, requestedReferral);
+  const linked = await db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  res.status(201).json({ token: await createSession(linked.id), user: publicUser(linked) });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   limit(`login:${req.ip}`);
   const raw = clean(req.body.identifier, 150);
   const email = raw.toLowerCase();
   const phone = normPhone(raw);
-  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR lower(member_id) = ? OR lower(username) = ?').get(email, phone, email, email);
+  const user = await db.prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR lower(member_id) = ? OR lower(username) = ?').get(email, phone, email, email);
   if (!user || !verifyPassword(String(req.body.password || ''), user.password_hash)) {
     throw fail(401, 'Those details do not match an account.');
   }
-  res.json({ token: createSession(user.id), user: publicUser(user) });
+  res.json({ token: await createSession(user.id), user: publicUser(user) });
 });
 
-app.post('/api/auth/logout', requireUser, (req, res) => {
-  db.prepare('DELETE FROM sessions WHERE token = ?').run(tokenFrom(req));
+app.post('/api/auth/logout', requireUser, async (req, res) => {
+  await db.prepare('DELETE FROM sessions WHERE token = ?').run(tokenFrom(req));
   res.json({ ok: true });
 });
 
-app.get('/api/username-available', (req, res) => {
+app.get('/api/username-available', async (req, res) => {
   const username = clean(req.query.username, 24).toLowerCase();
   if (!validUsername(username)) {
     return res.json({ username, available: false, reason: 'Use 3–18 letters, numbers, or underscores.' });
   }
-  const available = !usernameTaken(username);
-  res.json({ username, available, suggestion: available ? username : uniqueUsername(username, username) });
+  const available = !await usernameTaken(username);
+  res.json({ username, available, suggestion: available ? username : await uniqueUsername(username, username) });
 });
 
-app.post('/api/me/profile', requireUser, (req, res) => {
+app.post('/api/me/profile', requireUser, async (req, res) => {
   const username = clean(req.body.username, 24).toLowerCase();
   const avatar = clean(req.body.avatar, 20).toLowerCase();
   if (!validUsername(username)) throw fail(400, 'Usernames use 3–18 letters, numbers, or underscores.');
-  if (usernameTaken(username, req.user.id)) throw fail(409, 'That username is already taken. Try another one.');
+  if (await usernameTaken(username, req.user.id)) throw fail(409, 'That username is already taken. Try another one.');
   if (!AVATARS.includes(avatar)) throw fail(400, 'Choose one of the available avatars.');
-  db.prepare('UPDATE users SET username = ?, avatar = ? WHERE id = ?').run(username, avatar, req.user.id);
-  res.json({ user: publicUser(freshUser(req.user.id)) });
+  await db.prepare('UPDATE users SET username = ?, avatar = ? WHERE id = ?').run(username, avatar, req.user.id);
+  res.json({ user: publicUser(await freshUser(req.user.id)) });
 });
 
-app.get('/api/me', requireUser, (req, res) => {
-  const user = freshUser(req.user.id);
-  maintainNotifications();
-  expireOpenVouchers();
-  const vouchers = db.prepare(`
+app.get('/api/me', requireUser, async (req, res) => {
+  const user = await freshUser(req.user.id);
+  await maintainNotifications();
+  await expireOpenVouchers();
+  const vouchers = await db.prepare(`
     SELECT id, reward_id, label, cost, status, code, expires_at, used_at, created_at
-    FROM vouchers WHERE user_id = ? ORDER BY created_at DESC
+    FROM vouchers WHERE user_id = ? ORDER BY created_at DESC, row_seq DESC
   `).all(user.id);
-  const promotions = db.prepare(`
+  const promotions = await db.prepare(`
     SELECT id, title, message, updated_at FROM promotions
-    WHERE active = 1 ORDER BY updated_at DESC LIMIT 10
+    WHERE active = 1 ORDER BY updated_at DESC, row_seq DESC LIMIT 10
   `).all();
   res.json({
     user: publicUser(user),
     vouchers,
     tiers: TIERS,
-    rewards: memberRewards(user.id),
+    rewards: await memberRewards(user.id),
     promotions,
-    referrals: referralSummary(user.id),
-    coupons: memberCoupons(user.id),
-    waitlist: listWaitlist(user.id),
-    notifications: memberNotifications(user.id)
+    referrals: await referralSummary(user.id),
+    coupons: await memberCoupons(user.id),
+    waitlist: await listWaitlist(user.id),
+    notifications: await memberNotifications(user.id)
   });
 });
 
-app.get('/api/me/referrals', requireUser, (req, res) => {
-  res.json(referralSummary(req.user.id));
+app.get('/api/me/referrals', requireUser, async (req, res) => {
+  res.json(await referralSummary(req.user.id));
 });
 
-app.post('/api/me/referrals/apply', requireUser, (req, res) => {
+app.post('/api/me/referrals/apply', requireUser, async (req, res) => {
   limit(`referral:${req.user.id}`, 12);
   res.json({
-    referrals: applyReferralCode(req.user.id, req.body.code),
-    user: publicUser(freshUser(req.user.id))
+    referrals: await applyReferralCode(req.user.id, req.body.code),
+    user: publicUser(await freshUser(req.user.id))
   });
 });
 
-app.get('/api/me/waitlist', requireUser, (req, res) => {
-  res.json(listWaitlist(req.user.id));
+app.get('/api/me/waitlist', requireUser, async (req, res) => {
+  res.json(await listWaitlist(req.user.id));
 });
 
-app.post('/api/waitlist', requireUser, (req, res) => {
+app.post('/api/waitlist', requireUser, async (req, res) => {
   limit(`waitlist:${req.user.id}`, 20);
-  const result = joinWaitlist(req.user, req.body || {});
+  const result = await joinWaitlist(req.user, req.body || {});
   res.status(result.already ? 200 : 201).json(result);
 });
 
-app.post('/api/waitlist/:id/cancel', requireUser, (req, res) => {
-  res.json(leaveWaitlist(req.user.id, req.params.id));
+app.post('/api/waitlist/:id/cancel', requireUser, async (req, res) => {
+  res.json(await leaveWaitlist(req.user.id, req.params.id));
 });
 
-app.post('/api/coupons/validate', requireUser, (req, res) => {
-  const price = priceBooking(req.user, req.body || {});
+app.post('/api/coupons/validate', requireUser, async (req, res) => {
+  const price = await priceBooking(req.user, req.body || {});
   if (!price.couponId) throw fail(400, 'Choose a referral coupon.');
   res.json({
     coupon_id: price.couponId,
@@ -338,7 +374,7 @@ app.get('/api/me/qr', requireUser, async (req, res, next) => {
 
 app.get('/api/me/bookings/:id/qr', requireUser, async (req, res, next) => {
   try {
-    const booking = db.prepare(`
+    const booking = await db.prepare(`
       SELECT booking_reference FROM bookings
       WHERE id = ? AND user_id = ? AND status IN ('Confirmed', 'Checked-in')
     `).get(req.params.id, req.user.id);
@@ -355,32 +391,32 @@ app.get('/api/me/bookings/:id/qr', requireUser, async (req, res, next) => {
   }
 });
 
-app.get('/api/me/bookings', requireUser, (req, res) => {
-  res.json(db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY booking_date DESC, start_time DESC').all(req.user.id));
+app.get('/api/me/bookings', requireUser, async (req, res) => {
+  res.json(await db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY booking_date DESC, start_time DESC, row_seq DESC').all(req.user.id));
 });
 
-app.get('/api/me/ledger', requireUser, (req, res) => {
-  res.json(db.prepare(`
+app.get('/api/me/ledger', requireUser, async (req, res) => {
+  res.json(await db.prepare(`
     SELECT l.*, staff.name AS actor_name
     FROM loyalty_transactions l
     LEFT JOIN users staff ON staff.id = l.actor_user_id
     WHERE l.user_id = ?
-    ORDER BY l.created_at DESC
+    ORDER BY l.created_at DESC, l.row_seq DESC
     LIMIT 100
   `).all(req.user.id));
 });
 
-app.post('/api/bookings', requireUser, (req, res) => {
-  const booking = createBooking(req.user, req.body || {});
+app.post('/api/bookings', requireUser, async (req, res) => {
+  const booking = await createBooking(req.user, req.body || {});
   res.status(201).json({
     booking,
-    user: publicUser(freshUser(req.user.id)),
+    user: publicUser(await freshUser(req.user.id)),
     message: ticketText(booking)
   });
 });
 
-app.post('/api/promo-codes/validate', requireUser, (req, res) => {
-  const price = priceBooking(req.user, req.body || {});
+app.post('/api/promo-codes/validate', requireUser, async (req, res) => {
+  const price = await priceBooking(req.user, req.body || {});
   if (!price.promoId) throw fail(400, 'Enter a promo code.');
   res.json({
     code: price.promoCode,
@@ -392,129 +428,129 @@ app.post('/api/promo-codes/validate', requireUser, (req, res) => {
   });
 });
 
-app.post('/api/bookings/:id/cancel', requireUser, (req, res) => {
-  const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
+app.post('/api/bookings/:id/cancel', requireUser, async (req, res) => {
+  const booking = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
   if (!booking || (booking.user_id !== req.user.id && req.user.role !== 'staff')) throw fail(404, 'Reservation not found.');
   if (booking.status !== 'Confirmed') throw fail(400, 'Only an active reservation can be cancelled.');
-  res.json({ booking: setBookingStatus(booking.id, 'Cancelled') });
+  res.json({ booking: await setBookingStatus(booking.id, 'Cancelled') });
 });
 
-app.post('/api/bookings/:id/reschedule', requireUser, (req, res) => {
-  res.json({ booking: rescheduleBooking(req.user.id, req.params.id, req.body || {}) });
+app.post('/api/bookings/:id/reschedule', requireUser, async (req, res) => {
+  res.json({ booking: await rescheduleBooking(req.user.id, req.params.id, req.body || {}) });
 });
 
-app.post('/api/rewards/redeem', requireUser, (req, res) => {
-  res.json(redeem(req.user.id, req.body.reward_id));
+app.post('/api/rewards/redeem', requireUser, async (req, res) => {
+  res.json(await redeem(req.user.id, req.body.reward_id));
 });
 
-app.get('/api/tournaments', (req, res) => {
-  const viewer = userFromToken(tokenFrom(req));
-  const leaderboard = db.prepare(`
+app.get('/api/tournaments', async (req, res) => {
+  const viewer = await userFromToken(tokenFrom(req));
+  const leaderboard = await db.prepare(`
     SELECT username, name, avatar, membership_tier, tier_points
     FROM users WHERE role = 'member'
-    ORDER BY tier_points DESC, created_at ASC LIMIT 5
+    ORDER BY tier_points DESC, created_at ASC, row_seq LIMIT 5
   `).all();
   const rank = viewer
-    ? db.prepare(`SELECT COUNT(*) + 1 AS rank FROM users WHERE role = 'member' AND tier_points > ?`).get(viewer.tier_points).rank
+    ? (await db.prepare(`SELECT COUNT(*) + 1 AS rank FROM users WHERE role = 'member' AND tier_points > ?`).get(viewer.tier_points)).rank
     : null;
   res.json({
-    tournaments: listTournaments(viewer?.id || null),
+    tournaments: await listTournaments(viewer?.id || null),
     leaderboard,
     rank,
-    hall_of_fame: hallOfFame()
+    hall_of_fame: await hallOfFame()
   });
 });
 
-app.get('/api/tournaments/:id', (req, res) => {
-  const viewer = userFromToken(tokenFrom(req));
-  const tournament = getTournament(req.params.id);
+app.get('/api/tournaments/:id', async (req, res) => {
+  const viewer = await userFromToken(tokenFrom(req));
+  const tournament = await getTournament(req.params.id);
   res.json({
-    tournament: publicTournament(tournament, viewer?.id || null),
-    hall_of_fame: hallOfFame()
+    tournament: await publicTournament(tournament, viewer?.id || null),
+    hall_of_fame: await hallOfFame()
   });
 });
 
-app.post('/api/tournaments/:id/join', requireUser, (req, res) => {
-  const result = joinTournament(req.user.id, req.params.id);
+app.post('/api/tournaments/:id/join', requireUser, async (req, res) => {
+  const result = await joinTournament(req.user.id, req.params.id);
   res.status(result.already ? 200 : 201).json({
     ok: true,
     status: result.status,
     waitlisted: result.status === 'Waitlist',
     already: result.already,
     bonus: 25,
-    user: publicUser(freshUser(req.user.id)),
-    tournament: publicTournament(result.tournament, req.user.id)
+    user: publicUser(await freshUser(req.user.id)),
+    tournament: await publicTournament(result.tournament, req.user.id)
   });
 });
 
-app.post('/api/tournaments/:id/withdraw', requireUser, (req, res) => {
-  res.json({ ok: true, ...withdrawRegistration(req.user.id, req.params.id) });
+app.post('/api/tournaments/:id/withdraw', requireUser, async (req, res) => {
+  res.json({ ok: true, ...await withdrawRegistration(req.user.id, req.params.id) });
 });
 
-app.post('/api/tournaments/:id/check-in', requireUser, (req, res) => {
-  res.json({ ok: true, ...checkIn(req.user.id, req.params.id) });
+app.post('/api/tournaments/:id/check-in', requireUser, async (req, res) => {
+  res.json({ ok: true, ...await checkIn(req.user.id, req.params.id) });
 });
 
-app.get('/api/me/tournaments', requireUser, (req, res) => {
-  res.json(memberTournamentProfile(req.user.id));
+app.get('/api/me/tournaments', requireUser, async (req, res) => {
+  res.json(await memberTournamentProfile(req.user.id));
 });
 
 /* ---------------------------------------------------- tournament desk (staff) */
 
-app.get('/api/admin/tournaments', requireStaff, (req, res) => {
-  res.json(adminSnapshot());
+app.get('/api/admin/tournaments', requireStaff, async (req, res) => {
+  res.json(await adminSnapshot());
 });
 
-app.post('/api/admin/tournaments', requireStaff, (req, res) => {
-  res.status(201).json({ ok: true, tournament: createTournament(req.body || {}) });
+app.post('/api/admin/tournaments', requireStaff, async (req, res) => {
+  res.status(201).json({ ok: true, tournament: await createTournament(req.body || {}) });
 });
 
-app.post('/api/admin/tournaments/:id/status', requireStaff, (req, res) => {
+app.post('/api/admin/tournaments/:id/status', requireStaff, async (req, res) => {
   const status = clean(req.body.status, 20);
-  res.json({ ok: true, ...setTournamentStatus(req.params.id, status) });
+  res.json({ ok: true, ...await setTournamentStatus(req.params.id, status) });
 });
 
-app.post('/api/admin/tournaments/:id/bracket', requireStaff, (req, res) => {
-  res.json({ ok: true, ...generateBracket(req.params.id) });
+app.post('/api/admin/tournaments/:id/bracket', requireStaff, async (req, res) => {
+  res.json({ ok: true, ...await generateBracket(req.params.id) });
 });
 
-app.post('/api/admin/tournaments/:id/schedule', requireStaff, (req, res) => {
+app.post('/api/admin/tournaments/:id/schedule', requireStaff, async (req, res) => {
   const startAt = String(req.body.start_at || '').trim().replace('T', ' ');
-  res.json({ ok: true, ...scheduleQueue(req.params.id, startAt) });
+  res.json({ ok: true, ...await scheduleQueue(req.params.id, startAt) });
 });
 
-app.post('/api/admin/tournaments/:id/registrations/:registrationId', requireStaff, (req, res) => {
+app.post('/api/admin/tournaments/:id/registrations/:registrationId', requireStaff, async (req, res) => {
   const action = clean(req.body.action, 20);
   const tournamentId = req.params.id;
   const registrationId = req.params.registrationId;
-  if (action === 'approve') return res.json({ ok: true, ...approveRegistration(tournamentId, registrationId, true) });
-  if (action === 'reject') return res.json({ ok: true, ...approveRegistration(tournamentId, registrationId, false) });
+  if (action === 'approve') return res.json({ ok: true, ...await approveRegistration(tournamentId, registrationId, true) });
+  if (action === 'reject') return res.json({ ok: true, ...await approveRegistration(tournamentId, registrationId, false) });
   if (action === 'replace') {
-    return res.json({ ok: true, ...replaceWithWaitlist(tournamentId, registrationId, clean(req.body.waitlist_registration_id, 40)) });
+    return res.json({ ok: true, ...await replaceWithWaitlist(tournamentId, registrationId, clean(req.body.waitlist_registration_id, 40)) });
   }
-  if (action === 'no-show') return res.json({ ok: true, ...declareNoShow(tournamentId, registrationId) });
+  if (action === 'no-show') return res.json({ ok: true, ...await declareNoShow(tournamentId, registrationId) });
   throw fail(400, 'Unknown tournament action.');
 });
 
-app.post('/api/admin/tournaments/:id/matches/:matchId', requireStaff, (req, res) => {
+app.post('/api/admin/tournaments/:id/matches/:matchId', requireStaff, async (req, res) => {
   const action = clean(req.body.action, 20);
   const tournamentId = req.params.id;
   const matchId = req.params.matchId;
-  if (action === 'start') return res.json({ ok: true, ...startMatch(tournamentId, matchId) });
+  if (action === 'start') return res.json({ ok: true, ...await startMatch(tournamentId, matchId) });
   if (action === 'time') {
     const scheduledAt = String(req.body.scheduled_at || '').trim().replace('T', ' ');
-    return res.json({ ok: true, ...setMatchTime(tournamentId, matchId, scheduledAt) });
+    return res.json({ ok: true, ...await setMatchTime(tournamentId, matchId, scheduledAt) });
   }
-  if (action === 'result') return res.json({ ok: true, ...recordResult(tournamentId, matchId, req.body || {}) });
+  if (action === 'result') return res.json({ ok: true, ...await recordResult(tournamentId, matchId, req.body || {}) });
   throw fail(400, 'Unknown match action.');
 });
 
-app.get('/api/admin/overview', requireStaff, (req, res) => {
-  refreshStations();
-  maintainNotifications();
-  expireOpenVouchers();
+app.get('/api/admin/overview', requireStaff, async (req, res) => {
+  await refreshStations();
+  await maintainNotifications();
+  await expireOpenVouchers();
   const date = validDate(req.query.date) || todayISO();
-  const bookings = db.prepare('SELECT * FROM bookings WHERE booking_date = ? ORDER BY start_time, hardware_id').all(date);
+  const bookings = await db.prepare('SELECT * FROM bookings WHERE booking_date = ? ORDER BY start_time, hardware_id, row_seq').all(date);
   const active = bookings.filter((booking) => !['Cancelled', 'Rejected'].includes(booking.status));
   res.json({
     date,
@@ -523,55 +559,55 @@ app.get('/api/admin/overview', requireStaff, (req, res) => {
       active: active.length,
       checked_in: active.filter((booking) => booking.status === 'Checked-in').length,
       revenue: active.reduce((sum, booking) => sum + booking.final_amount, 0),
-      members: db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get().n
+      members: (await db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get()).n
     },
-    loyalty: loyaltySummary(),
+    loyalty: await loyaltySummary(),
     referrals: {
-      pending: db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE status = 'Pending'`).get().n,
-      qualified: db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE status = 'Qualified'`).get().n,
-      coupons_open: db.prepare(`SELECT COUNT(*) AS n FROM referral_coupons WHERE status = 'Open'`).get().n,
-      coupons_used: db.prepare(`SELECT COUNT(*) AS n FROM referral_coupons WHERE status = 'Used'`).get().n
+      pending: (await db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE status = 'Pending'`).get()).n,
+      qualified: (await db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE status = 'Qualified'`).get()).n,
+      coupons_open: (await db.prepare(`SELECT COUNT(*) AS n FROM referral_coupons WHERE status = 'Open'`).get()).n,
+      coupons_used: (await db.prepare(`SELECT COUNT(*) AS n FROM referral_coupons WHERE status = 'Used'`).get()).n
     },
-    waitlist: db.prepare(`
+    waitlist: await db.prepare(`
       SELECT w.*, u.name AS member_name, u.member_id, u.phone
       FROM waitlist w JOIN users u ON u.id = w.user_id
       WHERE w.status IN ('Waiting', 'Offered')
-      ORDER BY w.booking_date, w.hardware_id
+      ORDER BY w.booking_date, w.hardware_id, w.row_seq
     `).all(),
-    notifications: listNotifications({ status: 'Queued' }),
-    notification_counts: notificationCounts(),
-    rewards: listRewards(false),
-    loyalty_activity: db.prepare(`
+    notifications: await listNotifications({ status: 'Queued' }),
+    notification_counts: await notificationCounts(),
+    rewards: await listRewards(false),
+    loyalty_activity: await db.prepare(`
       SELECT l.id, l.points, l.xp_delta, l.reason, l.created_at,
         member.name AS member_name, member.member_id, staff.name AS staff_name
       FROM loyalty_transactions l
       JOIN users member ON member.id = l.user_id
       LEFT JOIN users staff ON staff.id = l.actor_user_id
       WHERE l.type = 'bonus'
-      ORDER BY l.created_at DESC LIMIT 50
+      ORDER BY l.created_at DESC, l.row_seq DESC LIMIT 50
     `).all(),
     bookings,
-    vouchers: db.prepare(`
+    vouchers: await db.prepare(`
       SELECT v.id, v.reward_id, v.label, v.cost, v.status, v.code, v.expires_at,
         v.used_at, v.created_at, u.name AS member_name, u.member_id,
         staff.name AS used_by_name
       FROM vouchers v JOIN users u ON u.id = v.user_id
       LEFT JOIN users staff ON staff.id = v.used_by
-      ORDER BY CASE v.status WHEN 'Open' THEN 0 WHEN 'Expired' THEN 1 ELSE 2 END, v.created_at DESC
+      ORDER BY CASE v.status WHEN 'Open' THEN 0 WHEN 'Expired' THEN 1 ELSE 2 END, v.created_at DESC, v.row_seq DESC
       LIMIT 100
     `).all(),
-    promo_codes: db.prepare('SELECT * FROM promo_codes ORDER BY created_at DESC').all(),
-    promotions: db.prepare('SELECT * FROM promotions ORDER BY updated_at DESC').all(),
-    stations: physicalStations(),
-    peripherals: db.prepare('SELECT * FROM peripherals ORDER BY serial_number').all(),
-    cafe: db.prepare('SELECT * FROM cafe_items ORDER BY category, name').all().map((item) => ({
+    promo_codes: await db.prepare('SELECT * FROM promo_codes ORDER BY created_at DESC, row_seq DESC').all(),
+    promotions: await db.prepare('SELECT * FROM promotions ORDER BY updated_at DESC, row_seq DESC').all(),
+    stations: await physicalStations(),
+    peripherals: await db.prepare('SELECT * FROM peripherals ORDER BY serial_number').all(),
+    cafe: (await db.prepare('SELECT * FROM cafe_items ORDER BY category, name').all()).map((item) => ({
       ...item,
       low: item.stock_quantity <= item.reorder_threshold
     }))
   });
 });
 
-app.post('/api/admin/members/walkin', requireStaff, (req, res) => {
+app.post('/api/admin/members/walkin', requireStaff, async (req, res) => {
   const name = clean(req.body.name, 80);
   const phone = normPhone(req.body.phone);
   const email = clean(req.body.email, 150).toLowerCase();
@@ -579,53 +615,53 @@ app.post('/api/admin/members/walkin', requireStaff, (req, res) => {
   const digits = phone.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 15) throw fail(400, 'Enter a real phone number.');
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'Enter a valid email or leave it blank.');
-  if (db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) {
+  if (await db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) {
     throw fail(409, 'A customer with that phone number already exists. Search for their member ID instead.');
   }
-  if (email && db.prepare('SELECT 1 FROM users WHERE lower(email) = ?').get(email)) {
+  if (email && await db.prepare('SELECT 1 FROM users WHERE lower(email) = ?').get(email)) {
     throw fail(409, 'A customer with that email already exists. Search for their member ID instead.');
   }
   const temporaryPassword = crypto.randomBytes(12).toString('hex');
   const memberEmail = email || `${digits}@walkin.quantumgalaxy.lounge`;
   const id = nid('usr');
   try {
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (
         id, name, email, phone, password_hash, role, membership_tier, loyalty_points, tier_points,
         member_id, username, avatar, total_visits, hours_played, lifetime_spending, created_at, referral_code
       ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, ?, ?, 0, 0, 0, ?, ?)
-    `).run(id, name, memberEmail, phone, hashPassword(temporaryPassword), nextMemberId(), uniqueUsername('', name), defaultAvatar(id), todayISO(), newReferralCode());
+    `).run(id, name, memberEmail, phone, hashPassword(temporaryPassword), await nextMemberId(), await uniqueUsername('', name), defaultAvatar(id), todayISO(), await newReferralCode());
   } catch (error) {
-    if (String(error.message).includes('UNIQUE')) throw fail(409, 'A customer with those details already exists.');
+    if (isUniqueViolation(error)) throw fail(409, 'A customer with those details already exists.');
     throw error;
   }
   res.status(201).json({
-    member: publicUser(freshUser(id)),
+    member: publicUser(await freshUser(id)),
     temporary_password: temporaryPassword
   });
 });
 
-app.post('/api/admin/walkin', requireStaff, (req, res) => {
+app.post('/api/admin/walkin', requireStaff, async (req, res) => {
   const name = clean(req.body.name, 80);
   const phone = normPhone(req.body.phone);
   if (name.length < 2) throw fail(400, 'Enter the guest name.');
   const digits = phone.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 15) throw fail(400, 'Enter a real phone number.');
-  let member = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
+  let member = await db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
   let temporaryPassword = null;
   if (!member) {
     temporaryPassword = `Walk-${nid('pw').slice(-8)}`;
     const email = `${digits}@walkin.quantumgalaxy.lounge`;
     const walkinId = nid('usr');
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (
         id, name, email, phone, password_hash, role, membership_tier, loyalty_points, tier_points,
         member_id, username, avatar, total_visits, hours_played, lifetime_spending, created_at, referral_code
       ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, ?, ?, 0, 0, 0, ?, ?)
-    `).run(walkinId, name, email, phone, hashPassword(temporaryPassword), nextMemberId(), uniqueUsername('', name), defaultAvatar(walkinId), todayISO(), newReferralCode());
-    member = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
+    `).run(walkinId, name, email, phone, hashPassword(temporaryPassword), await nextMemberId(), await uniqueUsername('', name), defaultAvatar(walkinId), todayISO(), await newReferralCode());
+    member = await db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
   }
-  const booking = createBooking(member, {
+  const booking = await createBooking(member, {
     hardware_id: req.body.hardware_id,
     player_count: Number(req.body.player_count || 1),
     vr_turns: Number(req.body.vr_turns || 0),
@@ -639,96 +675,96 @@ app.post('/api/admin/walkin', requireStaff, (req, res) => {
   // checked in in the same step.
   const settled = req.body.check_in === false || req.body.check_in === 'later'
     ? booking
-    : setBookingStatus(booking.id, 'Checked-in', req.user.id);
+    : await setBookingStatus(booking.id, 'Checked-in', req.user.id);
   res.status(201).json({
     booking: settled,
-    member: publicUser(freshUser(member.id)),
+    member: publicUser(await freshUser(member.id)),
     temporary_password: temporaryPassword
   });
 });
 
-app.post('/api/admin/bookings/:id/status', requireStaff, (req, res) => {
-  res.json({ booking: setBookingStatus(req.params.id, req.body.status, req.user.id) });
+app.post('/api/admin/bookings/:id/status', requireStaff, async (req, res) => {
+  res.json({ booking: await setBookingStatus(req.params.id, req.body.status, req.user.id) });
 });
 
-app.post('/api/admin/stations/:id/status', requireStaff, (req, res) => {
+app.post('/api/admin/stations/:id/status', requireStaff, async (req, res) => {
   const status = req.body.status;
   if (!['Available', 'Cleaning', 'Maintenance'].includes(status)) throw fail(400, 'Unknown station status.');
-  const station = db.prepare('SELECT * FROM stations WHERE id = ?').get(req.params.id);
+  const station = await db.prepare('SELECT * FROM stations WHERE id = ?').get(req.params.id);
   if (!station) throw fail(404, 'Station not found.');
   if (['Cleaning', 'Maintenance'].includes(status) && ['Reserved', 'In-Session'].includes(station.status)) {
     throw fail(409, 'A reserved or active setup cannot be taken offline.');
   }
   const cleaned = status === 'Cleaning' ? nowStamp() : station.last_cleaned;
-  db.prepare('UPDATE stations SET status = ?, last_cleaned = ?, active_booking_ref = NULL WHERE id = ?').run(status, cleaned, station.id);
-  if (status === 'Available') refreshStations();
-  res.json(db.prepare('SELECT * FROM stations WHERE id = ?').get(station.id));
+  await db.prepare('UPDATE stations SET status = ?, last_cleaned = ?, active_booking_ref = NULL WHERE id = ?').run(status, cleaned, station.id);
+  if (status === 'Available') await refreshStations();
+  res.json(await db.prepare('SELECT * FROM stations WHERE id = ?').get(station.id));
 });
 
-app.post('/api/admin/peripherals/:id', requireStaff, (req, res) => {
-  const item = db.prepare('SELECT * FROM peripherals WHERE id = ?').get(req.params.id);
+app.post('/api/admin/peripherals/:id', requireStaff, async (req, res) => {
+  const item = await db.prepare('SELECT * FROM peripherals WHERE id = ?').get(req.params.id);
   if (!item) throw fail(404, 'Peripheral not found.');
   const battery = Number(req.body.battery_pct);
   const condition = clean(req.body.condition, 40);
   if (!Number.isInteger(battery) || battery < 0 || battery > 100) throw fail(400, 'Battery must be 0 to 100.');
   if (!['Flawless', 'Good', 'Needs Charging', 'Drift / Needs Repair'].includes(condition)) throw fail(400, 'Unknown condition.');
-  db.prepare('UPDATE peripherals SET battery_pct = ?, condition = ? WHERE id = ?').run(battery, condition, item.id);
-  res.json(db.prepare('SELECT * FROM peripherals WHERE id = ?').get(item.id));
+  await db.prepare('UPDATE peripherals SET battery_pct = ?, condition = ? WHERE id = ?').run(battery, condition, item.id);
+  res.json(await db.prepare('SELECT * FROM peripherals WHERE id = ?').get(item.id));
 });
 
-app.post('/api/admin/cafe/:id/sell', requireStaff, (req, res) => {
+app.post('/api/admin/cafe/:id/sell', requireStaff, async (req, res) => {
   const quantity = Number(req.body.quantity || 1);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) throw fail(400, 'Sell between 1 and 20.');
-  const item = db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(req.params.id);
+  const item = await db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(req.params.id);
   if (!item) throw fail(404, 'Item not found.');
   if (item.stock_quantity < quantity) throw fail(400, `Only ${item.stock_quantity} left.`);
-  db.prepare('UPDATE cafe_items SET stock_quantity = stock_quantity - ?, sold_count = sold_count + ? WHERE id = ?').run(quantity, quantity, item.id);
-  db.prepare(`
+  await db.prepare('UPDATE cafe_items SET stock_quantity = stock_quantity - ?, sold_count = sold_count + ? WHERE id = ?').run(quantity, quantity, item.id);
+  await db.prepare(`
     INSERT INTO cafe_orders (id, user_id, item_id, quantity, unit_price, total_amount, created_at)
     VALUES (?, NULL, ?, ?, ?, ?, ?)
   `).run(nid('ord'), item.id, quantity, item.selling_price, item.selling_price * quantity, nowStamp());
-  const updated = db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(item.id);
+  const updated = await db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(item.id);
   res.json({ ...updated, low: updated.stock_quantity <= updated.reorder_threshold });
 });
 
-app.post('/api/admin/cafe/:id/restock', requireStaff, (req, res) => {
+app.post('/api/admin/cafe/:id/restock', requireStaff, async (req, res) => {
   const quantity = Number(req.body.quantity || 10);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 200) throw fail(400, 'Restock between 1 and 200.');
-  const item = db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(req.params.id);
+  const item = await db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(req.params.id);
   if (!item) throw fail(404, 'Item not found.');
-  db.prepare('UPDATE cafe_items SET stock_quantity = stock_quantity + ? WHERE id = ?').run(quantity, item.id);
-  const updated = db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(item.id);
+  await db.prepare('UPDATE cafe_items SET stock_quantity = stock_quantity + ? WHERE id = ?').run(quantity, item.id);
+  const updated = await db.prepare('SELECT * FROM cafe_items WHERE id = ?').get(item.id);
   res.json({ ...updated, low: updated.stock_quantity <= updated.reorder_threshold });
 });
 
-app.post('/api/admin/cafe/restock-all', requireStaff, (req, res) => {
-  db.prepare('UPDATE cafe_items SET stock_quantity = stock_quantity + 10').run();
+app.post('/api/admin/cafe/restock-all', requireStaff, async (req, res) => {
+  await db.prepare('UPDATE cafe_items SET stock_quantity = stock_quantity + 10').run();
   res.json({ ok: true });
 });
 
-app.post('/api/admin/scan', requireStaff, (req, res) => {
+app.post('/api/admin/scan', requireStaff, async (req, res) => {
   const raw = clean(req.body.query, 80);
   const query = raw.toLowerCase();
   const phone = normPhone(raw);
-  const ticketBooking = db.prepare(`
+  const ticketBooking = await db.prepare(`
     SELECT * FROM bookings
     WHERE lower(booking_reference) = ? AND status IN ('Confirmed', 'Checked-in')
   `).get(query);
   const member = ticketBooking
-    ? db.prepare('SELECT * FROM users WHERE id = ?').get(ticketBooking.user_id)
-    : db.prepare(`
+    ? await db.prepare('SELECT * FROM users WHERE id = ?').get(ticketBooking.user_id)
+    : await db.prepare(`
       SELECT * FROM users
       WHERE lower(member_id) = ? OR phone = ?
     `).get(query, phone);
   if (!member) throw fail(404, 'No member matches that pass.');
   const today = todayISO();
-  const reservation = ticketBooking || db.prepare(`
+  const reservation = ticketBooking || await db.prepare(`
     SELECT * FROM bookings
     WHERE user_id = ? AND booking_date = ? AND status IN ('Confirmed', 'Checked-in')
-    ORDER BY start_time LIMIT 1
+    ORDER BY start_time, row_seq LIMIT 1
   `).get(member.id, today) || null;
-  expireOpenVouchers();
-  const vouchers = db.prepare(`
+  await expireOpenVouchers();
+  const vouchers = await db.prepare(`
     SELECT id, reward_id, label, cost, status, code, expires_at, created_at
     FROM vouchers WHERE user_id = ? AND status = 'Open'
   `).all(member.id);
@@ -749,10 +785,10 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Lifetime XP', 'tier_points'], ['Sessions completed', 'total_visits'], ['Hours played', 'hours_played'],
           ['Lifetime spending', 'lifetime_spending'], ['Created at', 'created_at']
         ],
-        rows: db.prepare(`
+        rows: await db.prepare(`
           SELECT id, member_id, name, email, phone, role, membership_tier, loyalty_points, tier_points,
             total_visits, hours_played, lifetime_spending, created_at
-          FROM users ORDER BY created_at
+          FROM users ORDER BY created_at, row_seq
         `).all()
       },
       {
@@ -768,13 +804,13 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Final amount', 'final_amount'],
           ['Points earned', 'points_earned'], ['Points awarded', 'points_awarded'], ['Created at', 'created_at']
         ],
-        rows: db.prepare(`
+        rows: await db.prepare(`
           SELECT b.id, b.user_id, b.station_id, b.hardware_id, b.booking_reference, u.member_id, b.customer_name, b.customer_phone, b.hardware_name,
             b.session_type, b.vr_turns, b.vr_amount, b.booking_date, b.start_time, b.duration_hours, b.status, b.channel,
             b.subtotal, b.discount_applied, b.promo_code, b.promo_discount,
             b.final_amount, b.points_earned, b.points_awarded, b.created_at
           FROM bookings b JOIN users u ON u.id = b.user_id
-          ORDER BY b.booking_date, b.start_time
+          ORDER BY b.booking_date, b.start_time, b.row_seq
         `).all()
       },
       {
@@ -785,13 +821,13 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Booking reference', 'booking_reference'], ['Points delta', 'points'], ['XP delta', 'xp_delta'],
           ['Type', 'type'], ['Reason', 'reason'], ['Changed by', 'staff_name'], ['Created at', 'created_at']
         ],
-        rows: db.prepare(`
+        rows: await db.prepare(`
           SELECT l.id, l.user_id, u.member_id, u.name, u.phone, l.booking_id, b.booking_reference,
             l.points, l.xp_delta, l.type, l.reason, staff.name AS staff_name, l.created_at
           FROM loyalty_transactions l JOIN users u ON u.id = l.user_id
           LEFT JOIN bookings b ON b.id = l.booking_id
           LEFT JOIN users staff ON staff.id = l.actor_user_id
-          ORDER BY l.created_at
+          ORDER BY l.created_at, l.row_seq
         `).all()
       },
       {
@@ -801,12 +837,12 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Reward', 'label'], ['Points cost', 'cost'], ['Voucher code', 'code'], ['Status', 'status'],
           ['Expires at', 'expires_at'], ['Used at', 'used_at'], ['Used by', 'staff_name'], ['Created at', 'created_at']
         ],
-        rows: db.prepare(`
+        rows: await db.prepare(`
           SELECT v.id, v.user_id, u.member_id, u.name, u.phone, v.label, v.cost, v.code, v.status,
             v.expires_at, v.used_at, staff.name AS staff_name, v.created_at
           FROM vouchers v JOIN users u ON u.id = v.user_id
           LEFT JOIN users staff ON staff.id = v.used_by
-          ORDER BY v.created_at
+          ORDER BY v.created_at, v.row_seq
         `).all()
       },
       {
@@ -816,12 +852,12 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Active', 'active'], ['Created by', 'created_by_name'], ['Updated by', 'updated_by_name'],
           ['Created at', 'created_at'], ['Updated at', 'updated_at']
         ],
-        rows: db.prepare(`
+        rows: await db.prepare(`
           SELECT r.*, creator.name AS created_by_name, editor.name AS updated_by_name
           FROM loyalty_rewards r
           LEFT JOIN users creator ON creator.id = r.created_by
           LEFT JOIN users editor ON editor.id = r.updated_by
-          ORDER BY r.cost, r.label
+          ORDER BY r.cost, r.label, r.row_seq
         `).all()
       }
     ];
@@ -842,34 +878,29 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
   }
 });
 
-app.post('/api/admin/members/:id/bonus', requireStaff, (req, res) => {
+app.post('/api/admin/members/:id/bonus', requireStaff, async (req, res) => {
   const points = Number(req.body.points);
   if (!Number.isInteger(points) || points < 1 || points > 200) throw fail(400, 'Bonus must be 1 to 200 points.');
   const reason = clean(req.body.reason, 120);
   if (reason.length < 3) throw fail(400, 'Enter a reason for this adjustment.');
-  const member = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  const member = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!member) throw fail(404, 'Member not found.');
-  db.exec('BEGIN');
-  try {
+  await db.transaction(async () => {
     const tierPoints = member.tier_points + points;
     const tierName = tierPoints >= 1000 ? 'Galaxy Legend' : tierPoints >= 500 ? 'Elite' : tierPoints >= 200 ? 'Gamer' : 'Rookie';
-    db.prepare('UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ? WHERE id = ?').run(
+    await db.prepare('UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ? WHERE id = ?').run(
       points, tierPoints, tierName, member.id
     );
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, actor_user_id, type, reason, created_at)
       VALUES (?, ?, NULL, ?, ?, ?, 'bonus', ?, ?)
     `).run(nid('tx'), member.id, points, points, req.user.id, reason, nowStamp());
-    db.exec('COMMIT');
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
-    throw error;
-  }
-  res.json({ user: publicUser(freshUser(member.id)) });
+  });
+  res.json({ user: publicUser(await freshUser(member.id)) });
 });
 
-app.post('/api/admin/rewards', requireStaff, (req, res) => {
-  const reward = saveReward({
+app.post('/api/admin/rewards', requireStaff, async (req, res) => {
+  const reward = await saveReward({
     label: clean(req.body.label, 100),
     cost: req.body.cost,
     details: clean(req.body.details, 400),
@@ -878,8 +909,8 @@ app.post('/api/admin/rewards', requireStaff, (req, res) => {
   res.status(201).json({ reward });
 });
 
-app.post('/api/admin/rewards/:id', requireStaff, (req, res) => {
-  const reward = saveReward({
+app.post('/api/admin/rewards/:id', requireStaff, async (req, res) => {
+  const reward = await saveReward({
     id: req.params.id,
     label: clean(req.body.label, 100),
     cost: req.body.cost,
@@ -889,84 +920,84 @@ app.post('/api/admin/rewards/:id', requireStaff, (req, res) => {
   res.json({ reward });
 });
 
-app.post('/api/admin/promo-codes', requireStaff, (req, res) => {
+app.post('/api/admin/promo-codes', requireStaff, async (req, res) => {
   const promo = promoCodeInput(req.body || {});
   const id = nid('promo');
   const timestamp = nowStamp();
   try {
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO promo_codes (id, code, discount_type, discount_value, max_uses, active, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(id, promo.code, promo.discountType, promo.discountValue, promo.maxUses, promo.active, timestamp, timestamp);
   } catch (error) {
-    if (String(error.message).includes('UNIQUE')) throw fail(409, 'That promo code already exists.');
+    if (isUniqueViolation(error)) throw fail(409, 'That promo code already exists.');
     throw error;
   }
-  res.status(201).json({ promo_code: db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id) });
+  res.status(201).json({ promo_code: await db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id) });
 });
 
-app.post('/api/admin/promo-codes/:id', requireStaff, (req, res) => {
-  const existing = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(req.params.id);
+app.post('/api/admin/promo-codes/:id', requireStaff, async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(req.params.id);
   if (!existing) throw fail(404, 'Promo code not found.');
   const promo = promoCodeInput(req.body || {});
   if (promo.maxUses < existing.uses_count) throw fail(400, 'Maximum redemptions cannot be lower than uses already recorded.');
   try {
-    db.prepare(`
+    await db.prepare(`
       UPDATE promo_codes
       SET code = ?, discount_type = ?, discount_value = ?, max_uses = ?, active = ?, updated_at = ?
       WHERE id = ?
     `).run(promo.code, promo.discountType, promo.discountValue, promo.maxUses, promo.active, nowStamp(), existing.id);
   } catch (error) {
-    if (String(error.message).includes('UNIQUE')) throw fail(409, 'That promo code already exists.');
+    if (isUniqueViolation(error)) throw fail(409, 'That promo code already exists.');
     throw error;
   }
-  res.json({ promo_code: db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(existing.id) });
+  res.json({ promo_code: await db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(existing.id) });
 });
 
-app.delete('/api/admin/promo-codes/:id', requireStaff, (req, res) => {
-  const result = db.prepare('DELETE FROM promo_codes WHERE id = ?').run(req.params.id);
+app.delete('/api/admin/promo-codes/:id', requireStaff, async (req, res) => {
+  const result = await db.prepare('DELETE FROM promo_codes WHERE id = ?').run(req.params.id);
   if (!result.changes) throw fail(404, 'Promo code not found.');
   res.json({ ok: true });
 });
 
-app.post('/api/admin/promotions', requireStaff, (req, res) => {
+app.post('/api/admin/promotions', requireStaff, async (req, res) => {
   const promotion = promotionInput(req.body || {});
   const id = nid('news');
   const timestamp = nowStamp();
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO promotions (id, title, message, active, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?)
   `).run(id, promotion.title, promotion.message, promotion.active, timestamp, timestamp);
-  res.status(201).json({ promotion: db.prepare('SELECT * FROM promotions WHERE id = ?').get(id) });
+  res.status(201).json({ promotion: await db.prepare('SELECT * FROM promotions WHERE id = ?').get(id) });
 });
 
-app.post('/api/admin/promotions/:id', requireStaff, (req, res) => {
-  const existing = db.prepare('SELECT * FROM promotions WHERE id = ?').get(req.params.id);
+app.post('/api/admin/promotions/:id', requireStaff, async (req, res) => {
+  const existing = await db.prepare('SELECT * FROM promotions WHERE id = ?').get(req.params.id);
   if (!existing) throw fail(404, 'Promotion not found.');
   const promotion = promotionInput(req.body || {});
-  db.prepare(`
+  await db.prepare(`
     UPDATE promotions SET title = ?, message = ?, active = ?, updated_at = ? WHERE id = ?
   `).run(promotion.title, promotion.message, promotion.active, nowStamp(), existing.id);
-  res.json({ promotion: db.prepare('SELECT * FROM promotions WHERE id = ?').get(existing.id) });
+  res.json({ promotion: await db.prepare('SELECT * FROM promotions WHERE id = ?').get(existing.id) });
 });
 
-app.delete('/api/admin/promotions/:id', requireStaff, (req, res) => {
-  const result = db.prepare('DELETE FROM promotions WHERE id = ?').run(req.params.id);
+app.delete('/api/admin/promotions/:id', requireStaff, async (req, res) => {
+  const result = await db.prepare('DELETE FROM promotions WHERE id = ?').run(req.params.id);
   if (!result.changes) throw fail(404, 'Promotion not found.');
   res.json({ ok: true });
 });
 
-app.post('/api/admin/vouchers/:id/use', requireStaff, (req, res) => {
-  res.json({ voucher: markVoucherUsed(req.params.id, req.user.id) });
+app.post('/api/admin/vouchers/:id/use', requireStaff, async (req, res) => {
+  res.json({ voucher: await markVoucherUsed(req.params.id, req.user.id) });
 });
 
-app.get('/api/admin/notifications', requireStaff, (req, res) => {
+app.get('/api/admin/notifications', requireStaff, async (req, res) => {
   const status = clean(req.query.status, 20) || 'Queued';
-  res.json({ notifications: listNotifications({ status }), counts: notificationCounts() });
+  res.json({ notifications: await listNotifications({ status }), counts: await notificationCounts() });
 });
 
-app.post('/api/admin/notifications/:id/sent', requireStaff, (req, res) => {
-  res.json({ notification: markNotificationSent(req.params.id, req.user.id) });
+app.post('/api/admin/notifications/:id/sent', requireStaff, async (req, res) => {
+  res.json({ notification: await markNotificationSent(req.params.id, req.user.id) });
 });
 
 app.use('/api', (req, res) => {
@@ -991,16 +1022,29 @@ app.use((error, req, res, next) => {
   res.status(status).json({ error: status === 500 ? 'Something went wrong at the desk.' : error.message });
 });
 
-if (require.main === module) {
+async function start() {
+  await serial(init);
   const server = app.listen(PORT, () => {
     console.log(`Quantum Galaxy desk  http://localhost:${PORT}`);
-    if (seeded) console.log('Seeded a fresh lounge database.');
+    if (state.seeded) console.log('Seeded a fresh lounge database.');
     console.log(`WhatsApp delivery: ${whatsappDeliveryConfigured() ? 'live' : 'staff outbox (set WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID to send automatically)'}`);
   });
-  maintainNotifications();
-  setInterval(maintainNotifications, 60 * 1000).unref();
   server.on('error', (error) => {
     console.error(error.message);
+    process.exit(1);
+  });
+  // Render stops the old server with SIGTERM during a deploy: finish open requests,
+  // then close the database connections.
+  const stop = () => server.close(() => closeDatabase().finally(() => process.exit(0)));
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  await serial(maintainNotifications);
+  setInterval(() => serial(maintainNotifications), 60 * 1000).unref();
+}
+
+if (require.main === module) {
+  start().catch((error) => {
+    console.error('Could not start the desk:', error.message);
     process.exit(1);
   });
 }

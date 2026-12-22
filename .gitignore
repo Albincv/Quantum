@@ -4,6 +4,15 @@ backend/data/*.db
 backend/data/*.db-*
 backend/data/*.db-journal
 backend/lounge_data.json
+backend/data/backups/
+
+# connection strings and other secrets
+.env
+.env.*
+backend/.env
+
+# local MCP servers (per machine)
+.mcp.json
 
 # local dev server output
 dev-server.log

@@ -4,6 +4,10 @@
 // unchanged to the API on Render, whose address is the API_ORIGIN variable
 // set in the Worker's settings. The browser only ever talks to the site's
 // own domain, as it does locally.
+//
+// The scheduled handler keeps the free Render server awake in the hours people
+// book (the cron in wrangler.jsonc). Render stops a free server after 15 minutes
+// without requests, and the next visitor then waits up to a minute for it.
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 
@@ -31,6 +35,19 @@ const worker = {
         { status: 502, headers: JSON_HEADERS },
       );
     }
+  },
+
+  /**
+   * @param {unknown} controller
+   * @param {{ API_ORIGIN?: string }} env
+   * @param {{ waitUntil(promise: Promise<unknown>): void }} ctx
+   */
+  scheduled(controller, env, ctx) {
+    if (!env.API_ORIGIN) return;
+    const ping = fetch(new URL("/api/health", env.API_ORIGIN))
+      .then((response) => response.body?.cancel())
+      .catch(() => {});
+    ctx.waitUntil(ping);
   },
 };
 

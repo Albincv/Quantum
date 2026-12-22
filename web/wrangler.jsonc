@@ -18,5 +18,9 @@
   // API_ORIGIN (the Render address) is set in the dashboard, under
   // Settings → Variables and Secrets; keep it there across deploys.
   "keep_vars": true,
+  // Every 10 minutes from 7:30 am to 12:20 am India time (the times are UTC):
+  // calls the API's health check so the free Render server stays awake while
+  // people book. Overnight it sleeps, and the first visitor waits up to a minute.
+  "triggers": { "crons": ["*/10 2-18 * * *"] },
   "observability": { "enabled": true }
 }

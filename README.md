@@ -7,7 +7,7 @@ Booking website, member area, tournament arena and staff desk for Quantum Galaxy
 | Folder | What it is |
 | --- | --- |
 | `web/` | The website: a Next.js (App Router) app with Tailwind CSS. It serves every page and forwards `/api/*` requests to the backend. |
-| `backend/` | The booking API: Express with SQLite (`node:sqlite`). It owns accounts, bookings, loyalty, tournaments and the WhatsApp outbox. |
+| `backend/` | The booking API: Express with PostgreSQL (Supabase in production). It owns accounts, bookings, loyalty, tournaments and the WhatsApp outbox. |
 | `scripts/run.mjs` | Starts the backend and the website together. |
 
 ### Pages
@@ -63,7 +63,7 @@ Requirements: Node.js 22.13 or later. From the project root, install once:
 npm run install:all
 ```
 
-Then start both servers:
+Set `DATABASE_URL` to a development database (see [Database](#database)), then start both servers:
 
 ```powershell
 npm run dev
@@ -86,17 +86,100 @@ If PowerShell reports that `npm` is not recognized, add your Node.js installatio
 
 ### Database
 
-The API creates `backend/data/lounge.db` on first run. It seeds the two stations and the monthly cups but no customer accounts, and it keeps existing database files when it starts. To run against a separate database, for example for testing, set `QUANTUM_GALAXY_DB_PATH` to another file before starting the backend.
+The API keeps its data in PostgreSQL: Supabase in production. It reads the connection string from `DATABASE_URL`. On every start it creates any missing tables from `backend/schema.pg.sql`, then adds the two stations, the monthly cups and the rewards if they are missing. It never creates customer accounts.
 
-Keep the database file private and back it up regularly. Do not expose the local server as a public production deployment without HTTPS, proper hosting, database backups and controlled operational access.
+The backend will not start without `DATABASE_URL`. For a local run, point it at a separate database, never the live one: a second free Supabase project, or any PostgreSQL 15 or later on your computer. Set it in the terminal before `npm run dev`:
+
+```powershell
+$env:DATABASE_URL="postgresql://postgres:<password>@<host>:5432/postgres"
+```
+
+The API does not read `backend/.env`. That file is only for the backup and migration scripts (see [Deploy](#deploy)), so a local run cannot reach the live database by accident.
+
+Every table has row-level security switched on and no policies, so Supabase's public API keys cannot read or change anything. The API connects as the database owner, which row-level security does not limit. Keep the connection string secret: put it only in Render's dashboard and in `backend/.env` on the laptop, never in the repository.
+
+Before the move to Supabase the API kept everything in `backend/data/lounge.db`, a SQLite file. `npm run migrate` copies such a file into Postgres.
 
 ### Staff accounts
 
-Customers create their own accounts from the site. To give staff access to an account you control, register it first. Then run this from the `backend` folder, replacing the email:
+Customers create their own accounts from the site. To give staff access to an account you control, register it first. Then open Supabase → SQL Editor and run this, replacing the email:
+
+```sql
+update users set role = 'staff' where email = 'staff@example.com';
+```
+
+## Deploy
+
+The live site runs on three free plans:
+
+- **Cloudflare** serves the website as static files. A small Worker (`web/cloudflare/worker.js`) forwards `/api/*` to the API.
+- **Render** runs the API (`backend/`).
+- **Supabase** holds the PostgreSQL database.
+
+### Supabase
+
+1. Create a project in the **Singapore** region, next to the Render server, and keep the database password.
+2. Open **Connect**, choose **Session pooler**, and copy the URI. Replace `[YOUR-PASSWORD]` with the database password. This is the `DATABASE_URL`.
+
+The tables are created by the API on its first start; there is no SQL to run.
+
+### Render
+
+Create a **Web Service** from this repository:
+
+| Setting | Value |
+| --- | --- |
+| Branch | `main` |
+| Region | Singapore |
+| Root Directory | `backend` |
+| Build Command | `npm ci` |
+| Start Command | `npm start` |
+| Instance type | Free |
+| Health Check Path | `/api/health` |
+
+Environment variables:
+
+- `DATABASE_URL`: the Supabase session pooler URI.
+- `FRONTEND_URL`: the site's address, for example `https://quantum.<account>.workers.dev`. Old links such as `/player.html` redirect there.
+- `NODE_VERSION`: `24`.
+- Optional: `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` (see [WhatsApp messages](#whatsapp-messages)).
+- Optional: `DATABASE_CA_CERT`, the certificate from Supabase → Database settings → SSL. With it the API also checks the database's certificate; without it the connection is still encrypted.
+
+Render starts the new version before it stops the old one, so during a deploy two servers briefly share the database. Bookings are still safe: each booking takes a database lock, so one hour can't be sold twice. The new server also waits for its turn to set up the database, so it never trips over the old one or a running migration.
+
+### Cloudflare
+
+In `web/`, `npm run build:static` writes the site to `out/`, and `npx wrangler deploy` publishes it with the Worker. In the Worker's settings, set `API_ORIGIN` to the Render address, such as `https://<service>.onrender.com`, with no `/api` and no slash at the end.
+
+The cron trigger in `web/wrangler.jsonc` calls the API's health check every 10 minutes from 7:30 am to 12:20 am India time. That keeps the Render server awake in booking hours and keeps the Supabase project in use.
+
+### Moving the laptop's data (once)
+
+1. Stop the site on the laptop, so no booking arrives during the copy.
+2. Put the connection string in `backend/.env`:
+   ```
+   DATABASE_URL=postgresql://postgres.<project>:<password>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres
+   ```
+   The file is ignored by git; never commit it.
+3. From `backend`, run `npm run migrate`. It copies `backend/data/lounge.db` into Supabase in one transaction, checks every table row by row, and prints the counts. It refuses to run if Supabase already has accounts or bookings, and it never changes `lounge.db`.
+4. Set `API_ORIGIN` on the Cloudflare Worker and check the site.
+
+Keep `lounge.db` as it is; it is the fallback.
+
+### Backups
+
+Supabase's free plan keeps no backups. Once a week, from `backend` on the laptop (with `backend/.env` in place), run:
 
 ```powershell
-node -e "const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync('data/lounge.db'); console.log('Staff accounts updated:', db.prepare('UPDATE users SET role=? WHERE email=?').run('staff', process.argv[1]).changes)" staff@example.com
+npm run backup
 ```
+
+It writes a dated copy of the whole database to `backend/data/backups/`, in the same SQLite format as the old `lounge.db`. To restore one, create an empty Supabase project, put its connection string in `backend/.env`, and run `npm run migrate -- data/backups/<file>.db`.
+
+### Free-plan limits
+
+- **Render** stops the server after 15 minutes without requests. Overnight, the first visitor waits up to a minute while it starts. The keep-awake calls use about 530 of the 750 free hours a month, so a second free Render service would run short.
+- **Supabase** allows 500 MB, far more than the lounge uses. A project with no activity for 7 days is paused; the health checks prevent that, and a paused project is restored from the dashboard.
 
 ## How the lounge works
 

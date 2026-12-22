@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { DatabaseSync } = require('node:sqlite');
+const { db, isUniqueViolation, exclusive, SETUP_LOCK } = require('./pg');
 
 const ZONE = 'Asia/Kolkata';
 
@@ -184,18 +184,18 @@ function validUsername(value) {
   return /^[a-z0-9_]{3,18}$/.test(String(value || '').toLowerCase());
 }
 
-function usernameTaken(value, exceptUserId = null) {
-  const row = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(value);
+async function usernameTaken(value, exceptUserId = null) {
+  const row = await db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(value);
   return Boolean(row && row.id !== exceptUserId);
 }
 
-function uniqueUsername(preferred, name) {
+async function uniqueUsername(preferred, name) {
   const cleaned = String(preferred || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18);
   const base = cleaned.length >= 3 ? cleaned : usernameBase(name);
-  if (!usernameTaken(base)) return base;
+  if (!await usernameTaken(base)) return base;
   for (let suffix = 2; suffix < 1000; suffix += 1) {
     const candidate = `${base.slice(0, 14)}_${suffix}`;
-    if (!usernameTaken(candidate)) return candidate;
+    if (!await usernameTaken(candidate)) return candidate;
   }
   return `${base.slice(0, 8)}_${crypto.randomBytes(2).toString('hex')}`;
 }
@@ -212,150 +212,30 @@ function publicUser(row) {
   return user;
 }
 
-const dataDir = path.join(__dirname, 'data');
-const dbPath = process.env.QUANTUM_GALAXY_DB_PATH || path.join(dataDir, 'lounge.db');
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-const db = new DatabaseSync(dbPath);
-db.exec('PRAGMA journal_mode = WAL');
-db.exec('PRAGMA foreign_keys = ON');
-db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
-
-function allowStaffAccountsWithoutPhone() {
-  const phone = db.prepare('PRAGMA table_info(users)').all().find((column) => column.name === 'phone');
-  if (!phone || !phone.notnull) return;
-
-  db.exec('PRAGMA foreign_keys = OFF');
-  try {
-    db.exec(`
-      BEGIN;
-      CREATE TABLE users_migrated (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        email TEXT NOT NULL UNIQUE,
-        phone TEXT UNIQUE,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'member',
-        membership_tier TEXT NOT NULL DEFAULT 'Rookie',
-        loyalty_points INTEGER NOT NULL DEFAULT 0,
-        tier_points INTEGER NOT NULL DEFAULT 0,
-        member_id TEXT NOT NULL UNIQUE,
-        total_visits INTEGER NOT NULL DEFAULT 0,
-        hours_played REAL NOT NULL DEFAULT 0,
-        lifetime_spending INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL
-      );
-      INSERT INTO users_migrated SELECT * FROM users;
-      DROP TABLE users;
-      ALTER TABLE users_migrated RENAME TO users;
-      COMMIT;
-    `);
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
-    throw error;
-  } finally {
-    db.exec('PRAGMA foreign_keys = ON');
-  }
-
-  const violations = db.prepare('PRAGMA foreign_key_check').all();
-  if (violations.length) throw new Error('User account migration left invalid database references.');
-}
-
-allowStaffAccountsWithoutPhone();
-
-function ensureColumn(table, column, definition) {
-  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
-  if (!columns.some((entry) => entry.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
-}
-
-ensureColumn('bookings', 'promo_code', 'TEXT');
-ensureColumn('bookings', 'promo_discount', 'INTEGER NOT NULL DEFAULT 0');
-ensureColumn('bookings', 'referral_coupon_id', 'TEXT');
-ensureColumn('bookings', 'referral_discount', 'INTEGER NOT NULL DEFAULT 0');
-ensureColumn('bookings', 'vr_turns', 'INTEGER NOT NULL DEFAULT 0');
-ensureColumn('bookings', 'vr_amount', 'INTEGER NOT NULL DEFAULT 0');
-ensureColumn('users', 'referral_code', 'TEXT');
-ensureColumn('users', 'referred_by', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
-ensureColumn('users', 'referral_milestone', 'INTEGER NOT NULL DEFAULT 0');
-ensureColumn('notifications', 'sent_by', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
-
-// The single-station tournament system: one PS5, one display, a 20-minute queue.
-ensureColumn('tournaments', 'station', "TEXT NOT NULL DEFAULT 'PS5-01'");
-ensureColumn('tournaments', 'match_minutes', 'INTEGER NOT NULL DEFAULT 20');
-ensureColumn('tournaments', 'registration_closes_at', 'TEXT');
-ensureColumn('tournaments', 'current_round', 'TEXT');
-ensureColumn('tournaments', 'champion_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
-ensureColumn('tournaments', 'completed_at', 'TEXT');
-
-const hadXpDelta = db.prepare('PRAGMA table_info(loyalty_transactions)').all()
-  .some((column) => column.name === 'xp_delta');
-ensureColumn('loyalty_transactions', 'xp_delta', 'INTEGER NOT NULL DEFAULT 0');
-ensureColumn('loyalty_transactions', 'actor_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
-if (!hadXpDelta) {
-  db.exec(`
-    UPDATE loyalty_transactions
-    SET xp_delta = CASE WHEN type IN ('earn', 'bonus') AND points > 0 THEN points ELSE 0 END
-  `);
-}
-
-ensureColumn('vouchers', 'reward_id', 'TEXT REFERENCES loyalty_rewards(id) ON DELETE SET NULL');
-ensureColumn('vouchers', 'code', 'TEXT');
-ensureColumn('vouchers', 'expires_at', 'TEXT');
-ensureColumn('vouchers', 'used_at', 'TEXT');
-ensureColumn('vouchers', 'used_by', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
-
-const hadAvatarColumn = db.prepare('PRAGMA table_info(users)').all().some((column) => column.name === 'avatar');
-ensureColumn('users', 'username', 'TEXT');
-ensureColumn('users', 'avatar', "TEXT NOT NULL DEFAULT 'knight'");
-if (!hadAvatarColumn) {
-  const assignAvatar = db.prepare('UPDATE users SET avatar = ? WHERE id = ?');
-  for (const member of db.prepare('SELECT id FROM users').all()) assignAvatar.run(defaultAvatar(member.id), member.id);
-}
-
-// Avatars retired in the PS5-lineup refresh fall back to a current one.
-const setAvatar = db.prepare('UPDATE users SET avatar = ? WHERE id = ?');
-for (const member of db.prepare('SELECT id, avatar FROM users').all()) {
-  if (!AVATARS.includes(member.avatar)) setAvatar.run(defaultAvatar(member.id), member.id);
-}
-
-const usersNeedingIdentity = db.prepare("SELECT id, name, username, avatar FROM users WHERE username IS NULL OR username = '' OR avatar IS NULL OR avatar = ''").all();
-for (const member of usersNeedingIdentity) {
-  const username = member.username || uniqueUsername('', member.name);
-  const avatar = member.avatar || defaultAvatar(member.id);
-  db.prepare('UPDATE users SET username = ?, avatar = ? WHERE id = ?').run(username, avatar, member.id);
-}
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE)');
-
-function newReferralCode() {
+async function newReferralCode() {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const code = `QG${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    if (!db.prepare('SELECT 1 FROM users WHERE referral_code = ? COLLATE NOCASE').get(code)) return code;
+    if (!await db.prepare('SELECT 1 FROM users WHERE lower(referral_code) = lower(?)').get(code)) return code;
   }
   throw fail(500, 'Could not create a referral code.');
 }
-
-const missingReferralCodes = db.prepare("SELECT id FROM users WHERE referral_code IS NULL OR referral_code = ''").all();
-const setReferralCode = db.prepare('UPDATE users SET referral_code = ? WHERE id = ?');
-for (const member of missingReferralCodes) setReferralCode.run(newReferralCode(), member.id);
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code COLLATE NOCASE)');
 
 function normalizeReferralCode(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
 }
 
-function expireReferralCoupons() {
-  db.prepare(`
+async function expireReferralCoupons() {
+  await db.prepare(`
     UPDATE referral_coupons SET status = 'Expired'
     WHERE status = 'Open' AND expires_at IS NOT NULL AND expires_at <= ?
   `).run(nowStamp());
 }
 
-function memberCoupons(userId) {
-  expireReferralCoupons();
-  return db.prepare(`
+async function memberCoupons(userId) {
+  await expireReferralCoupons();
+  return await db.prepare(`
     SELECT * FROM referral_coupons WHERE user_id = ?
-    ORDER BY CASE status WHEN 'Open' THEN 0 WHEN 'Reserved' THEN 1 WHEN 'Used' THEN 2 ELSE 3 END, created_at DESC
+    ORDER BY CASE status WHEN 'Open' THEN 0 WHEN 'Reserved' THEN 1 WHEN 'Used' THEN 2 ELSE 3 END, created_at DESC, row_seq DESC
   `).all(userId);
 }
 
@@ -367,23 +247,23 @@ function referralProgress(qualified) {
   }));
 }
 
-function referralSummary(userId) {
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+async function referralSummary(userId) {
+  const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user) throw fail(404, 'Member not found.');
   const referrer = user.referred_by
-    ? db.prepare('SELECT name, username, referral_code FROM users WHERE id = ?').get(user.referred_by)
+    ? await db.prepare('SELECT name, username, referral_code FROM users WHERE id = ?').get(user.referred_by)
     : null;
-  const qualified = db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Qualified'`).get(user.id).n;
-  const pending = db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Pending'`).get(user.id).n;
-  const referred = db.prepare(`
+  const qualified = (await db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Qualified'`).get(user.id)).n;
+  const pending = (await db.prepare(`SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Pending'`).get(user.id)).n;
+  const referred = await db.prepare(`
     SELECT r.status, r.created_at, r.qualified_at, u.name, u.username, u.member_id
     FROM referrals r JOIN users u ON u.id = r.referred_id
     WHERE r.referrer_id = ?
-    ORDER BY r.created_at DESC LIMIT 24
+    ORDER BY r.created_at DESC, r.row_seq DESC LIMIT 24
   `).all(user.id);
   const milestones = referralProgress(qualified);
   const next = milestones.find((milestone) => !milestone.earned) || null;
-  const bookingCount = db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?').get(user.id).n;
+  const bookingCount = (await db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?').get(user.id)).n;
   return {
     code: user.referral_code,
     qualified,
@@ -394,84 +274,83 @@ function referralSummary(userId) {
     can_apply: !referrer && bookingCount === 0,
     bookings: bookingCount,
     referred,
-    coupons: memberCoupons(user.id)
+    coupons: await memberCoupons(user.id)
   };
 }
 
-function applyReferralCode(userId, rawCode) {
+async function applyReferralCode(userId, rawCode) {
   const code = normalizeReferralCode(rawCode);
   if (!code) throw fail(400, 'Enter a referral code.');
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user) throw fail(404, 'Member not found.');
   if (user.referred_by) throw fail(409, 'A referral code is already linked to this account.');
-  const referrer = db.prepare("SELECT * FROM users WHERE referral_code = ? COLLATE NOCASE").get(code);
+  const referrer = await db.prepare('SELECT * FROM users WHERE lower(referral_code) = lower(?)').get(code);
   if (!referrer || referrer.id === user.id) throw fail(404, 'That referral code was not found.');
-  const bookings = db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?').get(user.id).n;
+  const bookings = (await db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?').get(user.id)).n;
   if (bookings > 0) throw fail(409, 'Invite codes close after your first booking. Message us if you think yours was missed.');
-  db.exec('BEGIN');
   try {
-    const timestamp = nowStamp();
-    db.prepare(`
-      INSERT INTO referrals (id, referrer_id, referred_id, status, created_at)
-      VALUES (?, ?, ?, 'Pending', ?)
-    `).run(nid('ref'), referrer.id, user.id, timestamp);
-    db.prepare('UPDATE users SET referred_by = ? WHERE id = ?').run(referrer.id, user.id);
-    db.exec('COMMIT');
+    await db.transaction(async () => {
+      const timestamp = nowStamp();
+      await db.prepare(`
+        INSERT INTO referrals (id, referrer_id, referred_id, status, created_at)
+        VALUES (?, ?, ?, 'Pending', ?)
+      `).run(nid('ref'), referrer.id, user.id, timestamp);
+      await db.prepare('UPDATE users SET referred_by = ? WHERE id = ?').run(referrer.id, user.id);
+    });
   } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
-    if (String(error.message).includes('UNIQUE')) throw fail(409, 'A referral code is already linked to this account.');
+    if (isUniqueViolation(error)) throw fail(409, 'A referral code is already linked to this account.');
     throw error;
   }
-  return referralSummary(user.id);
+  return await referralSummary(user.id);
 }
 
-function queueNotification({ userId, bookingId = null, template, message, phone = null }) {
+async function queueNotification({ userId, bookingId = null, template, message, phone = null }) {
   if (!userId || !message) return null;
-  const member = db.prepare('SELECT phone FROM users WHERE id = ?').get(userId);
+  const member = await db.prepare('SELECT phone FROM users WHERE id = ?').get(userId);
   const id = nid('ntf');
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO notifications (id, user_id, booking_id, channel, template, phone, message, status, created_at)
     VALUES (?, ?, ?, 'whatsapp', ?, ?, ?, 'Queued', ?)
   `).run(id, userId, bookingId, template, phone || member?.phone || null, message, nowStamp());
-  return db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
+  return await db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
 }
 
-function memberNotifications(userId) {
-  return db.prepare(`
+async function memberNotifications(userId) {
+  return await db.prepare(`
     SELECT id, template, phone, message, status, created_at, sent_at
     FROM notifications WHERE user_id = ?
-    ORDER BY created_at DESC LIMIT 40
+    ORDER BY created_at DESC, row_seq DESC LIMIT 40
   `).all(userId);
 }
 
-function listNotifications({ status = 'Queued', limit = 80 } = {}) {
+async function listNotifications({ status = 'Queued', limit = 80 } = {}) {
   const where = ['Queued', 'Sent', 'Cancelled'].includes(status) ? 'WHERE n.status = ?' : '';
   const params = where ? [status] : [];
-  return db.prepare(`
+  return await db.prepare(`
     SELECT n.*, u.name AS member_name, u.member_id, u.username,
       b.booking_reference, b.booking_date, b.start_time, b.hardware_name, b.final_amount
     FROM notifications n
     LEFT JOIN users u ON u.id = n.user_id
     LEFT JOIN bookings b ON b.id = n.booking_id
     ${where}
-    ORDER BY n.created_at DESC LIMIT ?
+    ORDER BY n.created_at DESC, n.row_seq DESC LIMIT ?
   `).all(...params, limit);
 }
 
-function notificationCounts() {
-  const rows = db.prepare('SELECT status, COUNT(*) AS count FROM notifications GROUP BY status').all();
+async function notificationCounts() {
+  const rows = await db.prepare('SELECT status, COUNT(*) AS count FROM notifications GROUP BY status').all();
   return Object.fromEntries(rows.map((row) => [String(row.status).toLowerCase(), row.count]));
 }
 
-function markNotificationSent(id, staffUserId) {
-  const note = db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
+async function markNotificationSent(id, staffUserId) {
+  const note = await db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
   if (!note) throw fail(404, 'Notification not found.');
-  const result = db.prepare(`
+  const result = await db.prepare(`
     UPDATE notifications SET status = 'Sent', sent_at = ?, sent_by = ?
     WHERE id = ? AND status = 'Queued'
   `).run(nowStamp(), staffUserId, note.id);
   if (result.changes !== 1) throw fail(409, 'That notification was already handled.');
-  return db.prepare('SELECT * FROM notifications WHERE id = ?').get(note.id);
+  return await db.prepare('SELECT * FROM notifications WHERE id = ?').get(note.id);
 }
 
 const REVIEW_URL = 'https://www.google.com/maps/search/?api=1&query=Quantum%20Galaxy%2C%20Nadakkapadam%2C%20Changanassery%2C%20Kerala%20686536';
@@ -480,21 +359,21 @@ function bookingStartMs(date, time) {
   return Date.parse(`${date}T${time}:00+05:30`);
 }
 
-function alreadyNotified(bookingId, template) {
-  return Boolean(db.prepare('SELECT 1 FROM notifications WHERE booking_id = ? AND template = ?').get(bookingId, template));
+async function alreadyNotified(bookingId, template) {
+  return Boolean(await db.prepare('SELECT 1 FROM notifications WHERE booking_id = ? AND template = ?').get(bookingId, template));
 }
 
 // Reminder + follow-up pass. Safe to run on every request: every message is
 // keyed to its booking and template, so it is sent at most once.
-function dispatchDueNotifications() {
+async function dispatchDueNotifications() {
   const now = Date.now();
   const horizon = now + 3 * 60 * 60 * 1000;
   const today = todayISO();
-  const bookings = db.prepare(`
+  const bookings = await db.prepare(`
     SELECT * FROM bookings
     WHERE status IN ('Confirmed', 'Checked-in', 'Completed')
       AND booking_date BETWEEN ? AND ?
-    ORDER BY booking_date, start_time
+    ORDER BY booking_date, start_time, row_seq
   `).all(shiftDate(-1), shiftDate(1));
   let queued = 0;
   for (const booking of bookings) {
@@ -503,10 +382,10 @@ function dispatchDueNotifications() {
     const end = start + booking.duration_hours * 60 * 60 * 1000;
     if (now < start && start <= horizon && start - now > 30 * 60 * 1000
       && ['Confirmed', 'Checked-in'].includes(booking.status)
-      && !alreadyNotified(booking.id, 'booking_reminder')) {
-      const member = db.prepare('SELECT name FROM users WHERE id = ?').get(booking.user_id);
+      && !await alreadyNotified(booking.id, 'booking_reminder')) {
+      const member = await db.prepare('SELECT name FROM users WHERE id = ?').get(booking.user_id);
       const first = String(member?.name || 'there').split(' ')[0];
-      queueNotification({
+      await queueNotification({
         userId: booking.user_id,
         bookingId: booking.id,
         template: 'booking_reminder',
@@ -516,9 +395,9 @@ function dispatchDueNotifications() {
     }
     if (now > end + 15 * 60 * 1000
       && ['Checked-in', 'Completed'].includes(booking.status)
-      && !alreadyNotified(booking.id, 'session_followup')) {
+      && !await alreadyNotified(booking.id, 'session_followup')) {
       const points = booking.points_awarded ? booking.points_earned : 0;
-      queueNotification({
+      await queueNotification({
         userId: booking.user_id,
         bookingId: booking.id,
         template: 'session_followup',
@@ -539,9 +418,9 @@ function whatsappDeliveryConfigured() {
 async function flushQueuedNotifications(limit = 25) {
   if (!whatsappDeliveryConfigured()) return 0;
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const rows = db.prepare(`
+  const rows = await db.prepare(`
     SELECT * FROM notifications WHERE status = 'Queued' AND phone IS NOT NULL
-    ORDER BY created_at LIMIT ?
+    ORDER BY created_at, row_seq LIMIT ?
   `).all(limit);
   let sent = 0;
   for (const row of rows) {
@@ -558,7 +437,7 @@ async function flushQueuedNotifications(limit = 25) {
         signal: AbortSignal.timeout(8000)
       });
       if (!response.ok) continue;
-      db.prepare(`UPDATE notifications SET status = 'Sent', sent_at = ? WHERE id = ? AND status = 'Queued'`)
+      await db.prepare(`UPDATE notifications SET status = 'Sent', sent_at = ? WHERE id = ? AND status = 'Queued'`)
         .run(nowStamp(), row.id);
       sent += 1;
     } catch (error) {
@@ -568,47 +447,47 @@ async function flushQueuedNotifications(limit = 25) {
   return sent;
 }
 
-function openTonight() {
+async function openTonight() {
   const date = todayISO();
-  const slots = availability({ date, hardwareId: 'ps5', durationMinutes: 60 })
+  const slots = (await availability({ date, hardwareId: 'ps5', durationMinutes: 60 }))
     .slots.filter((slot) => slot.open)
     .map((slot) => slot.time);
   return { date, closes_at: '00:00', slots };
 }
 
-function qualifyReferral(referredUserId, bookingId) {
-  const referral = db.prepare(`
+async function qualifyReferral(referredUserId, bookingId) {
+  const referral = await db.prepare(`
     SELECT * FROM referrals WHERE referred_id = ? AND status = 'Pending'
   `).get(referredUserId);
   if (!referral) return null;
   const timestamp = nowStamp();
-  db.prepare(`
+  await db.prepare(`
     UPDATE referrals SET status = 'Qualified', booking_id = ?, qualified_at = ? WHERE id = ?
   `).run(bookingId, timestamp, referral.id);
-  const qualified = db.prepare(`
+  const qualified = (await db.prepare(`
     SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ? AND status = 'Qualified'
-  `).get(referral.referrer_id).n;
-  const referrer = db.prepare('SELECT * FROM users WHERE id = ?').get(referral.referrer_id);
+  `).get(referral.referrer_id)).n;
+  const referrer = await db.prepare('SELECT * FROM users WHERE id = ?').get(referral.referrer_id);
   const awarded = [];
   if (referrer) {
     for (const milestone of REFERRAL_MILESTONES) {
       if (qualified < milestone.count) continue;
-      if (db.prepare('SELECT 1 FROM referral_coupons WHERE user_id = ? AND milestone = ?').get(referrer.id, milestone.count)) continue;
+      if (await db.prepare('SELECT 1 FROM referral_coupons WHERE user_id = ? AND milestone = ?').get(referrer.id, milestone.count)) continue;
       const couponId = nid('cpn');
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO referral_coupons (id, user_id, milestone, label, amount, status, expires_at, created_at)
         VALUES (?, ?, ?, ?, ?, 'Open', ?, ?)
       `).run(couponId, referrer.id, milestone.count, milestone.label, milestone.amount, `${shiftDate(180)} 23:59`, timestamp);
       const tierPoints = referrer.tier_points + milestone.points;
-      db.prepare(`
+      await db.prepare(`
         UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ?, referral_milestone = ?
         WHERE id = ?
       `).run(milestone.points, tierPoints, computeTier(tierPoints), Math.max(referrer.referral_milestone, milestone.count), referrer.id);
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, type, reason, created_at)
         VALUES (?, ?, NULL, ?, ?, 'referral', ?, ?)
       `).run(nid('tx'), referrer.id, milestone.points, milestone.points, `${milestone.count} successful referrals`, timestamp);
-      queueNotification({
+      await queueNotification({
         userId: referrer.id,
         template: 'referral_reward',
         message: `Quantum Galaxy: ${milestone.count} successful referrals. ${milestone.label} (+${milestone.points} points) is now in your pass. Use it on your next booking whenever you like.`
@@ -618,13 +497,13 @@ function qualifyReferral(referredUserId, bookingId) {
       referrer.tier_points = tierPoints;
       referrer.referral_milestone = milestone.count;
     }
-    queueNotification({
+    await queueNotification({
       userId: referrer.id,
       template: 'referral_qualified',
       message: `Quantum Galaxy: your referral just completed a paid session. Successful referrals: ${qualified}. Keep going — rewards unlock at 6 and 12.`
     });
   }
-  queueNotification({
+  await queueNotification({
     userId: referredUserId,
     template: 'referral_welcome',
     message: 'Quantum Galaxy: thanks for coming in. Your first paid session is on record and your pass points are in. See you next time.'
@@ -632,7 +511,7 @@ function qualifyReferral(referredUserId, bookingId) {
   return { qualified, awarded };
 }
 
-function joinWaitlist(user, input) {
+async function joinWaitlist(user, input) {
   const hardwareId = String(input.hardware_id || 'ps5');
   if (!HARDWARE[hardwareId]) throw fail(400, 'Choose a session.');
   if (hardwareId !== 'ps5') throw fail(400, 'VR is added to a PS5 booking. Join the waitlist for the room instead.');
@@ -645,13 +524,13 @@ function joinWaitlist(user, input) {
   if (!validDurationMinutes(hardwareId, durationMinutes)) throw fail(400, 'Choose a valid session length.');
   const startTime = String(input.start_time || '');
   if (startTime && !slotStarts(durationMinutes, hardwareId).includes(startTime)) throw fail(400, 'Choose a valid start time.');
-  expireWaitlistOffers();
-  const existing = db.prepare(`
+  await expireWaitlistOffers();
+  const existing = await db.prepare(`
     SELECT * FROM waitlist
     WHERE user_id = ? AND booking_date = ? AND status IN ('Waiting', 'Offered')
   `).get(user.id, date);
   if (existing) return { entry: existing, already: true };
-  const open = availability({ date, hardwareId, durationMinutes }).slots.filter((slot) => (
+  const open = (await availability({ date, hardwareId, durationMinutes })).slots.filter((slot) => (
     slot.open && (!startTime || slot.time === startTime)
   ));
   if (open.length) {
@@ -672,49 +551,49 @@ function joinWaitlist(user, input) {
     expires_at: null,
     created_at: nowStamp()
   };
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO waitlist (id, user_id, booking_date, hardware_id, duration_minutes, start_time, note, status, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, 'Waiting', ?)
   `).run(entry.id, entry.user_id, entry.booking_date, entry.hardware_id, entry.duration_minutes, entry.start_time, entry.note, entry.created_at);
   return { entry, already: false };
 }
 
-function expireWaitlistOffers() {
-  db.prepare(`
+async function expireWaitlistOffers() {
+  await db.prepare(`
     UPDATE waitlist SET status = 'Expired'
     WHERE status = 'Offered' AND expires_at IS NOT NULL AND expires_at <= ?
   `).run(nowStamp());
 }
 
-function listWaitlist(userId) {
-  expireWaitlistOffers();
-  return db.prepare(`
+async function listWaitlist(userId) {
+  await expireWaitlistOffers();
+  return await db.prepare(`
     SELECT * FROM waitlist WHERE user_id = ? AND status IN ('Waiting', 'Offered')
-    ORDER BY booking_date, hardware_id
+    ORDER BY booking_date, hardware_id, row_seq
   `).all(userId);
 }
 
-function leaveWaitlist(userId, id) {
-  const entry = db.prepare('SELECT * FROM waitlist WHERE id = ? AND user_id = ?').get(id, userId);
+async function leaveWaitlist(userId, id) {
+  const entry = await db.prepare('SELECT * FROM waitlist WHERE id = ? AND user_id = ?').get(id, userId);
   if (!entry) throw fail(404, 'Waitlist entry not found.');
   if (!['Waiting', 'Offered'].includes(entry.status)) throw fail(400, 'That waitlist entry is already closed.');
-  db.prepare(`UPDATE waitlist SET status = 'Cancelled' WHERE id = ?`).run(entry.id);
+  await db.prepare(`UPDATE waitlist SET status = 'Cancelled' WHERE id = ?`).run(entry.id);
   return { ok: true };
 }
 
-function offerWaitlist(date, freedTime) {
-  expireWaitlistOffers();
-  const entries = db.prepare(`
+async function offerWaitlist(date, freedTime) {
+  await expireWaitlistOffers();
+  const entries = await db.prepare(`
     SELECT w.*, u.name, u.phone FROM waitlist w JOIN users u ON u.id = w.user_id
     WHERE w.booking_date = ? AND w.status = 'Waiting'
-    ORDER BY w.created_at
+    ORDER BY w.created_at, w.row_seq
   `).all(date);
   const expiry = nowStamp(new Date(Date.now() + 2 * 60 * 60 * 1000));
   for (const entry of entries) {
-    db.prepare(`
+    await db.prepare(`
       UPDATE waitlist SET status = 'Offered', offered_at = ?, expires_at = ? WHERE id = ?
     `).run(nowStamp(), expiry, entry.id);
-    queueNotification({
+    await queueNotification({
       userId: entry.user_id,
       template: 'waitlist_opened',
       message: `Quantum Galaxy: the room just opened on ${date} at ${time12(freedTime)}. It is yours for the next 2 hours — open your player hub and book it.`
@@ -723,121 +602,44 @@ function offerWaitlist(date, freedTime) {
   return entries.length;
 }
 
-const insertTournamentSeed = db.prepare(`
-  INSERT OR IGNORE INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order, station, match_minutes)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, 'PS5-01', 20)
-`);
-for (const tournament of TOURNAMENT_SEEDS) {
-  insertTournamentSeed.run(
-    tournament.id, tournament.title, tournament.game, tournament.format, tournament.starts_at,
-    tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.sort
-  );
-}
-
-// Bring the three launch cups in line with the single-station monthly format once,
-// without overwriting any cup the desk creates or edits later.
-if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_seed_v2'").get()) {
-  const normalizeSeed = db.prepare(`
-    UPDATE tournaments
-    SET title = ?, game = ?, format = ?, starts_at = ?, entry_fee = ?, prize = ?, capacity = ?,
-      station = 'PS5-01', match_minutes = 20, accent = ?
-    WHERE id = ? AND status = 'Open'
-  `);
-  for (const tournament of TOURNAMENT_SEEDS) {
-    normalizeSeed.run(
-      tournament.title, tournament.game, tournament.format, tournament.starts_at,
-      tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.id
-    );
-  }
-  db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_seed_v2', 'done')").run();
-}
-
-// Carry any registration made before the bracket system existed into the new table.
-if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_registrations_v1'").get()) {
-  db.prepare(`
-    INSERT OR IGNORE INTO tournament_registrations (id, tournament_id, user_id, status, checked_in, created_at, approved_at)
-    SELECT 'reg_' || lower(hex(randomblob(6))), tournament_id, user_id, 'Approved', 1, created_at, created_at
-    FROM tournament_entries
-  `).run();
-  db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_registrations_v1', 'done')").run();
-}
-
-const insertRewardSeed = db.prepare(`
-  INSERT OR IGNORE INTO loyalty_rewards (id, label, cost, details, active, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
-`);
-for (const reward of REWARD_SEEDS) {
-  const timestamp = nowStamp();
-  insertRewardSeed.run(reward.id, reward.label, reward.cost, reward.details, reward.active, timestamp, timestamp);
-}
-
-db.prepare(`
-  UPDATE vouchers
-  SET reward_id = (SELECT id FROM loyalty_rewards WHERE loyalty_rewards.label = vouchers.label LIMIT 1)
-  WHERE reward_id IS NULL
-`).run();
-
-function newVoucherCode() {
+async function newVoucherCode() {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const code = `QG-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-    if (!db.prepare('SELECT 1 FROM vouchers WHERE code = ?').get(code)) return code;
+    if (!await db.prepare('SELECT 1 FROM vouchers WHERE code = ?').get(code)) return code;
   }
   throw fail(500, 'Could not create a unique reward code.');
 }
 
-const missingVoucherCodes = db.prepare("SELECT id FROM vouchers WHERE code IS NULL OR code = ''").all();
-const setVoucherCode = db.prepare('UPDATE vouchers SET code = ? WHERE id = ?');
-for (const voucher of missingVoucherCodes) setVoucherCode.run(newVoucherCode(), voucher.id);
-
-db.prepare(`
-  UPDATE vouchers
-  SET expires_at = strftime('%Y-%m-%d %H:%M', created_at, '+90 days')
-  WHERE expires_at IS NULL AND created_at IS NOT NULL
-`).run();
-db.exec(`
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_vouchers_code ON vouchers(code);
-  INSERT OR IGNORE INTO reward_claims (user_id, reward_id, voucher_id, claimed_at)
-  SELECT user_id, reward_id, id, created_at
-  FROM vouchers
-  WHERE reward_id IS NOT NULL
-  ORDER BY created_at
-`);
-db.prepare(`
-  UPDATE vouchers SET status = 'Expired'
-  WHERE status = 'Open' AND expires_at IS NOT NULL AND expires_at <= ?
-`).run(nowStamp());
-db.exec('CREATE INDEX IF NOT EXISTS idx_vouchers_status_expiry ON vouchers(status, expires_at)');
-
-function expireOpenVouchers() {
-  db.prepare(`
+async function expireOpenVouchers() {
+  await db.prepare(`
     UPDATE vouchers SET status = 'Expired'
     WHERE status = 'Open' AND expires_at IS NOT NULL AND expires_at <= ?
   `).run(nowStamp());
 }
 
-function listRewards(activeOnly = true) {
+async function listRewards(activeOnly = true) {
   const where = activeOnly ? 'WHERE r.active = 1' : '';
-  return db.prepare(`
+  return await db.prepare(`
     SELECT r.*, creator.name AS created_by_name, editor.name AS updated_by_name
     FROM loyalty_rewards r
     LEFT JOIN users creator ON creator.id = r.created_by
     LEFT JOIN users editor ON editor.id = r.updated_by
     ${where}
-    ORDER BY r.cost, r.label
+    ORDER BY r.cost, r.label, r.row_seq
   `).all();
 }
 
-function memberRewards(userId) {
-  return db.prepare(`
+async function memberRewards(userId) {
+  return await db.prepare(`
     SELECT r.*, CASE WHEN c.reward_id IS NULL THEN 0 ELSE 1 END AS claimed
     FROM loyalty_rewards r
     LEFT JOIN reward_claims c ON c.reward_id = r.id AND c.user_id = ?
     WHERE r.active = 1
-    ORDER BY r.cost, r.label
+    ORDER BY r.cost, r.label, r.row_seq
   `).all(userId);
 }
 
-function saveReward(input, actorUserId) {
+async function saveReward(input, actorUserId) {
   const id = String(input.id || '').trim();
   const label = String(input.label || '').trim();
   const details = String(input.details || '').trim();
@@ -847,32 +649,32 @@ function saveReward(input, actorUserId) {
   if (!Number.isInteger(cost) || cost < 1 || cost > 1000000) throw fail(400, 'Reward cost must be 1 to 1,000,000 points.');
   if (details.length < 8 || details.length > 400) throw fail(400, 'Reward details must be 8 to 400 characters.');
 
-  const existing = id ? db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id) : null;
+  const existing = id ? await db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id) : null;
   if (id && !existing) throw fail(404, 'Reward not found.');
-  if (active && !existing?.active && db.prepare('SELECT COUNT(*) AS count FROM loyalty_rewards WHERE active = 1').get().count >= 3) {
+  if (active && !existing?.active && (await db.prepare('SELECT COUNT(*) AS count FROM loyalty_rewards WHERE active = 1').get()).count >= 3) {
     throw fail(409, 'Only three rewards can be active at a time.');
   }
   const timestamp = nowStamp();
   if (existing) {
-    db.prepare(`
+    await db.prepare(`
       UPDATE loyalty_rewards
       SET label = ?, cost = ?, details = ?, active = ?, updated_by = ?, updated_at = ?
       WHERE id = ?
     `).run(label, cost, details, active, actorUserId, timestamp, id);
-    return db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id);
+    return await db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id);
   }
 
   const rewardId = nid('rw');
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO loyalty_rewards (id, label, cost, details, active, created_by, updated_by, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(rewardId, label, cost, details, active, actorUserId, actorUserId, timestamp, timestamp);
-  return db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(rewardId);
+  return await db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(rewardId);
 }
 
-function physicalStations() {
+async function physicalStations() {
   const seen = new Set();
-  return db.prepare('SELECT * FROM stations ORDER BY station_code').all().filter((station) => {
+  return (await db.prepare('SELECT * FROM stations ORDER BY station_code').all()).filter((station) => {
     const hardwareId = hardwareOfStation(station);
     if (hardwareId !== 'ps5' && hardwareId !== 'vr') return false;
     if (seen.has(hardwareId)) return false;
@@ -883,15 +685,15 @@ function physicalStations() {
 
 // There is one room. Any live booking in it blocks every mode, so both the PS5
 // and the VR view read from the same set of reservations.
-function roomBookingsOn(date) {
-  return db.prepare(`
+async function roomBookingsOn(date) {
+  return await db.prepare(`
     SELECT * FROM bookings
     WHERE booking_date = ? AND status IN ('Confirmed', 'Checked-in')
   `).all(date);
 }
 
-function bookableStations(hardwareId) {
-  return physicalStations().filter((station) => (
+async function bookableStations(hardwareId) {
+  return (await physicalStations()).filter((station) => (
     hardwareOfStation(station) === hardwareId
     && station.status !== 'Maintenance'
     && station.status !== 'Cleaning'
@@ -908,19 +710,19 @@ function slotStarts(durationMinutes, hardwareId) {
   return starts;
 }
 
-function refreshStations() {
+async function refreshStations() {
   const today = todayISO();
   const now = nowMinutes();
-  const stations = physicalStations();
+  const stations = await physicalStations();
   const update = db.prepare('UPDATE stations SET status = ?, active_booking_ref = ? WHERE id = ?');
   for (const station of stations) {
     if (station.status === 'Maintenance' || station.status === 'Cleaning') continue;
-    const live = roomBookingsOn(today).find((booking) => {
+    const live = (await roomBookingsOn(today)).find((booking) => {
       const start = toMinutes(booking.start_time);
       return now >= start && now < start + booking.duration_hours * 60;
     });
-    if (!live) update.run('Available', null, station.id);
-    else update.run(live.status === 'Checked-in' ? 'In-Session' : 'Reserved', live.booking_reference, station.id);
+    if (!live) await update.run('Available', null, station.id);
+    else await update.run(live.status === 'Checked-in' ? 'In-Session' : 'Reserved', live.booking_reference, station.id);
   }
 }
 
@@ -933,14 +735,14 @@ function validDurationMinutes(hardwareId, durationMinutes) {
   return false;
 }
 
-function availability({ date, hardwareId, durationMinutes }) {
+async function availability({ date, hardwareId, durationMinutes }) {
   if (!HARDWARE[hardwareId]) throw fail(400, 'Choose a suite.');
   const minutes = Number(durationMinutes);
   if (!validDurationMinutes(hardwareId, minutes)) throw fail(400, 'Choose a valid session length.');
   if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
   const today = todayISO();
-  const stations = bookableStations(hardwareId);
-  const bookings = roomBookingsOn(date);
+  const stations = await bookableStations(hardwareId);
+  const bookings = await roomBookingsOn(date);
   const now = nowMinutes();
   const slots = slotStarts(minutes, hardwareId).filter((time) => {
     if (date < today) return false;
@@ -958,7 +760,7 @@ function availability({ date, hardwareId, durationMinutes }) {
   return { date, hardware: hardwareId, duration_minutes: minutes, capacity: stations.length > 0 ? 1 : 0, slots };
 }
 
-function priceBooking(user, input) {
+async function priceBooking(user, input) {
   const hardwareId = String(input.hardware_id || 'ps5');
   const hardware = HARDWARE[hardwareId];
   if (!hardware) throw fail(400, 'Choose a suite.');
@@ -986,14 +788,14 @@ function priceBooking(user, input) {
   if (requestedCode && requestedCouponId) throw fail(400, 'Use one coupon per booking. Remove the promo code or the referral coupon.');
   let promo = null;
   if (requestedCode) {
-    promo = db.prepare('SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE AND active = 1').get(requestedCode);
+    promo = await db.prepare('SELECT * FROM promo_codes WHERE lower(code) = lower(?) AND active = 1').get(requestedCode);
     if (!promo) throw fail(400, 'That promo code is not available.');
     if (promo.uses_count >= promo.max_uses) throw fail(409, 'That promo code has reached its usage limit.');
   }
   let coupon = null;
   if (requestedCouponId) {
-    expireReferralCoupons();
-    coupon = db.prepare('SELECT * FROM referral_coupons WHERE id = ? AND user_id = ?').get(requestedCouponId, user.id);
+    await expireReferralCoupons();
+    coupon = await db.prepare('SELECT * FROM referral_coupons WHERE id = ? AND user_id = ?').get(requestedCouponId, user.id);
     if (!coupon || coupon.status !== 'Open') throw fail(400, 'That referral coupon is not available.');
     if (subtotal - tierDiscount <= coupon.amount) {
       throw fail(400, `This coupon needs a booking above ₹${coupon.amount}. Extend the session or use it on another night.`);
@@ -1030,8 +832,8 @@ function priceBooking(user, input) {
   };
 }
 
-function quote(user, input) {
-  const priced = priceBooking(user, input);
+async function quote(user, input) {
+  const priced = await priceBooking(user, input);
   const { durationMinutes } = priced;
   const date = input.booking_date;
   if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
@@ -1047,22 +849,27 @@ function quote(user, input) {
 
 const BOOKING_CHANNELS = ['website', 'whatsapp', 'lounge'];
 
-function createBooking(user, input) {
-  const priced = quote(user, input);
+// Taken at the start of every transaction that checks the room and books or moves a
+// session. The API already handles one request at a time; this lock also holds when
+// two API processes share the database, as during a deploy.
+const ROOM_LOCK = 'SELECT pg_advisory_xact_lock(72240001)';
+
+async function createBooking(user, input) {
+  const priced = await quote(user, input);
   const channel = BOOKING_CHANNELS.includes(input.channel) ? input.channel : 'lounge';
-  db.exec('BEGIN');
   let booking;
-  try {
+  await db.transaction(async () => {
+    await db.prepare(ROOM_LOCK).get();
     if (priced.promoId) {
-      const applied = db.prepare(`
+      const applied = await db.prepare(`
         UPDATE promo_codes
         SET uses_count = uses_count + 1, updated_at = ?
         WHERE id = ? AND active = 1 AND uses_count < max_uses
       `).run(nowStamp(), priced.promoId);
       if (applied.changes !== 1) throw fail(409, 'That promo code has reached its usage limit.');
     }
-    const stations = bookableStations(priced.hardware.id);
-    const bookings = roomBookingsOn(priced.date);
+    const stations = await bookableStations(priced.hardware.id);
+    const bookings = await roomBookingsOn(priced.date);
     const station = stations.find((candidate) => !bookings.some((booking) => (
       overlaps(priced.start, priced.duration, booking.start_time, booking.duration_hours)
     )));
@@ -1072,7 +879,7 @@ function createBooking(user, input) {
     let reference = '';
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const candidate = `BK-QG-${crypto.randomInt(100000, 1000000)}`;
-      const existing = db.prepare('SELECT 1 FROM bookings WHERE booking_reference = ?').get(candidate);
+      const existing = await db.prepare('SELECT 1 FROM bookings WHERE booking_reference = ?').get(candidate);
       if (!existing) {
         reference = candidate;
         break;
@@ -1107,7 +914,7 @@ function createBooking(user, input) {
       points_awarded: 0,
       created_at: nowStamp()
     };
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO bookings (
         id, user_id, station_id, customer_name, customer_phone, hardware_id, hardware_name,
         session_type, vr_turns, vr_amount, booking_date, start_time, duration_hours, status, booking_reference,
@@ -1123,24 +930,20 @@ function createBooking(user, input) {
       booking.final_amount, booking.points_earned, booking.points_awarded, booking.created_at
     );
     if (priced.couponId) {
-      const reserved = db.prepare(`
+      const reserved = await db.prepare(`
         UPDATE referral_coupons SET status = 'Reserved', booking_id = ?
         WHERE id = ? AND user_id = ? AND status = 'Open'
       `).run(booking.id, priced.couponId, user.id);
       if (reserved.changes !== 1) throw fail(409, 'That referral coupon was just used.');
     }
-    db.exec('COMMIT');
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
-    throw error;
-  }
-  refreshStations();
-  db.prepare(`
+  });
+  await refreshStations();
+  await db.prepare(`
     UPDATE waitlist SET status = 'Booked'
     WHERE user_id = ? AND booking_date = ? AND hardware_id = ? AND status = 'Offered'
   `).run(user.id, booking.booking_date, booking.hardware_id);
   const first = String(user.name || 'there').split(' ')[0];
-  queueNotification({
+  await queueNotification({
     userId: user.id,
     bookingId: booking.id,
     template: 'booking_confirmed',
@@ -1149,24 +952,23 @@ function createBooking(user, input) {
   return booking;
 }
 
-function setBookingStatus(id, status, actorUserId = null) {
+async function setBookingStatus(id, status, actorUserId = null) {
   const allowed = ['Checked-in', 'Completed', 'Cancelled'];
   if (!allowed.includes(status)) throw fail(400, 'Unknown status.');
-  db.exec('BEGIN');
-  try {
-    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  await db.transaction(async () => {
+    const booking = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
     if (!booking) throw fail(404, 'Reservation not found.');
     if (booking.status === 'Completed' || booking.status === 'Cancelled') throw fail(400, 'That reservation is already closed.');
     if (status === 'Checked-in' && booking.status !== 'Confirmed') throw fail(400, 'Only a confirmed reservation can be checked in.');
     if (status === 'Completed' && booking.status !== 'Checked-in') throw fail(400, 'Check the guest in before ending the session.');
     let awarded = booking.points_awarded;
     if (status === 'Completed' && !booking.points_awarded) {
-      const member = db.prepare('SELECT * FROM users WHERE id = ?').get(booking.user_id);
+      const member = await db.prepare('SELECT * FROM users WHERE id = ?').get(booking.user_id);
       const visits = member.total_visits + 1;
       const milestonePoints = visits % 5 === 0 ? 50 : 0;
       const earnedPoints = booking.points_earned + milestonePoints;
       const tierPoints = member.tier_points + earnedPoints;
-      db.prepare(`
+      await db.prepare(`
         UPDATE users
         SET loyalty_points = ?, tier_points = ?, hours_played = ?, total_visits = ?, lifetime_spending = ?, membership_tier = ?
         WHERE id = ?
@@ -1183,7 +985,7 @@ function setBookingStatus(id, status, actorUserId = null) {
         INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, actor_user_id, type, reason, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 'earn', ?, ?)
       `);
-      addLedgerEntry.run(
+      await addLedgerEntry.run(
         nid('tx'),
         member.id,
         booking.id,
@@ -1194,7 +996,7 @@ function setBookingStatus(id, status, actorUserId = null) {
         nowStamp()
       );
       if (milestonePoints) {
-        addLedgerEntry.run(
+        await addLedgerEntry.run(
           nid('tx'),
           member.id,
           booking.id,
@@ -1209,27 +1011,23 @@ function setBookingStatus(id, status, actorUserId = null) {
     }
     if (status === 'Completed') {
       if (booking.referral_coupon_id) {
-        db.prepare(`UPDATE referral_coupons SET status = 'Used', used_at = ? WHERE id = ? AND status = 'Reserved'`)
+        await db.prepare(`UPDATE referral_coupons SET status = 'Used', used_at = ? WHERE id = ? AND status = 'Reserved'`)
           .run(nowStamp(), booking.referral_coupon_id);
       }
-      qualifyReferral(booking.user_id, booking.id);
+      await qualifyReferral(booking.user_id, booking.id);
     }
     if (status === 'Cancelled' && booking.referral_coupon_id) {
-      db.prepare(`UPDATE referral_coupons SET status = 'Open', booking_id = NULL WHERE id = ? AND status = 'Reserved'`)
+      await db.prepare(`UPDATE referral_coupons SET status = 'Open', booking_id = NULL WHERE id = ? AND status = 'Reserved'`)
         .run(booking.referral_coupon_id);
     }
-    db.prepare('UPDATE bookings SET status = ?, points_awarded = ? WHERE id = ?').run(status, awarded, booking.id);
-    db.exec('COMMIT');
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
-    throw error;
-  }
-  refreshStations();
-  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
-  const member = db.prepare('SELECT name FROM users WHERE id = ?').get(updated.user_id);
+    await db.prepare('UPDATE bookings SET status = ?, points_awarded = ? WHERE id = ?').run(status, awarded, booking.id);
+  });
+  await refreshStations();
+  const updated = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  const member = await db.prepare('SELECT name FROM users WHERE id = ?').get(updated.user_id);
   const first = String(member?.name || 'there').split(' ')[0];
   if (status === 'Checked-in') {
-    queueNotification({
+    await queueNotification({
       userId: updated.user_id,
       bookingId: updated.id,
       template: 'session_started',
@@ -1237,7 +1035,7 @@ function setBookingStatus(id, status, actorUserId = null) {
     });
   }
   if (status === 'Completed') {
-    queueNotification({
+    await queueNotification({
       userId: updated.user_id,
       bookingId: updated.id,
       template: 'session_complete',
@@ -1245,11 +1043,11 @@ function setBookingStatus(id, status, actorUserId = null) {
     });
   }
   if (status === 'Cancelled') {
-    db.prepare(`
+    await db.prepare(`
       UPDATE notifications SET status = 'Cancelled'
       WHERE booking_id = ? AND template IN ('booking_reminder', 'session_followup') AND status = 'Queued'
     `).run(updated.id);
-    queueNotification({
+    await queueNotification({
       userId: updated.user_id,
       bookingId: updated.id,
       template: 'booking_cancelled',
@@ -1257,14 +1055,14 @@ function setBookingStatus(id, status, actorUserId = null) {
     });
     const stillAhead = updated.booking_date > todayISO()
       || (updated.booking_date === todayISO() && toMinutes(updated.start_time) > nowMinutes());
-    if (stillAhead) offerWaitlist(updated.booking_date, updated.start_time);
+    if (stillAhead) await offerWaitlist(updated.booking_date, updated.start_time);
   }
   return updated;
 }
 
 // Moves a confirmed reservation to another open slot without re-pricing it.
-function rescheduleBooking(userId, bookingId, input = {}) {
-  const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+async function rescheduleBooking(userId, bookingId, input = {}) {
+  const booking = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
   if (!booking || booking.user_id !== userId) throw fail(404, 'Reservation not found.');
   if (booking.status !== 'Confirmed') throw fail(400, 'Only a confirmed reservation can be moved.');
   const date = String(input.booking_date || '');
@@ -1283,25 +1081,21 @@ function rescheduleBooking(userId, bookingId, input = {}) {
   if (date === booking.booking_date && start === booking.start_time) {
     throw fail(409, 'That is already your booking time.');
   }
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const conflict = roomBookingsOn(date).some((other) => (
+  await db.transaction(async () => {
+    await db.prepare(ROOM_LOCK).get();
+    const conflict = (await roomBookingsOn(date)).some((other) => (
       other.id !== booking.id
       && overlaps(start, booking.duration_hours, other.start_time, other.duration_hours)
     ));
     if (conflict) throw fail(409, 'The room is already booked at that time. Pick another slot.');
-    db.prepare('UPDATE bookings SET booking_date = ?, start_time = ? WHERE id = ?').run(date, start, booking.id);
-    db.prepare(`DELETE FROM notifications WHERE booking_id = ? AND template = 'booking_reminder' AND status = 'Queued'`).run(booking.id);
-    db.exec('COMMIT');
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
-    throw error;
-  }
-  refreshStations();
-  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(booking.id);
-  const member = db.prepare('SELECT name FROM users WHERE id = ?').get(updated.user_id);
+    await db.prepare('UPDATE bookings SET booking_date = ?, start_time = ? WHERE id = ?').run(date, start, booking.id);
+    await db.prepare(`DELETE FROM notifications WHERE booking_id = ? AND template = 'booking_reminder' AND status = 'Queued'`).run(booking.id);
+  });
+  await refreshStations();
+  const updated = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(booking.id);
+  const member = await db.prepare('SELECT name FROM users WHERE id = ?').get(updated.user_id);
   const first = String(member?.name || 'there').split(' ')[0];
-  queueNotification({
+  await queueNotification({
     userId: updated.user_id,
     bookingId: updated.id,
     template: 'booking_moved',
@@ -1310,21 +1104,31 @@ function rescheduleBooking(userId, bookingId, input = {}) {
   return updated;
 }
 
-function redeem(userId, rewardId) {
-  const reward = db.prepare('SELECT * FROM loyalty_rewards WHERE id = ? AND active = 1').get(rewardId);
+async function redeem(userId, rewardId) {
+  const reward = await db.prepare('SELECT * FROM loyalty_rewards WHERE id = ? AND active = 1').get(rewardId);
   if (!reward) throw fail(400, 'This reward is not currently available.');
-  db.exec('BEGIN');
   try {
-    const member = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    return await claimReward(userId, reward);
+  } catch (error) {
+    // A second server can pass the check below at the same moment (during a deploy);
+    // the unique key on reward_claims then refuses the second claim.
+    if (isUniqueViolation(error)) throw fail(409, 'You have already claimed this reward. Each reward is available once per member.');
+    throw error;
+  }
+}
+
+async function claimReward(userId, reward) {
+  return await db.transaction(async () => {
+    const member = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
     if (!member) throw fail(404, 'Member not found.');
-    if (db.prepare('SELECT 1 FROM reward_claims WHERE user_id = ? AND reward_id = ?').get(member.id, reward.id)) {
+    if (await db.prepare('SELECT 1 FROM reward_claims WHERE user_id = ? AND reward_id = ?').get(member.id, reward.id)) {
       throw fail(409, 'You have already claimed this reward. Each reward is available once per member.');
     }
     if (member.loyalty_points < reward.cost) {
       throw fail(400, `You need ${reward.cost} pts. Your balance is ${member.loyalty_points}.`);
     }
-    db.prepare('UPDATE users SET loyalty_points = loyalty_points - ? WHERE id = ?').run(reward.cost, member.id);
-    db.prepare(`
+    await db.prepare('UPDATE users SET loyalty_points = loyalty_points - ? WHERE id = ?').run(reward.cost, member.id);
+    await db.prepare(`
       INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, type, reason, created_at)
       VALUES (?, ?, NULL, ?, 0, 'redeem', ?, ?)
     `).run(nid('tx'), member.id, -reward.cost, `Redeemed ${reward.label}`, nowStamp());
@@ -1336,48 +1140,44 @@ function redeem(userId, rewardId) {
       label: reward.label,
       cost: reward.cost,
       status: 'Open',
-      code: newVoucherCode(),
+      code: await newVoucherCode(),
       expires_at: `${shiftDate(90)} ${createdAt.slice(11)}`,
       created_at: createdAt
     };
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO vouchers (id, user_id, reward_id, label, cost, status, code, expires_at, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       voucher.id, voucher.user_id, voucher.reward_id, voucher.label, voucher.cost,
       voucher.status, voucher.code, voucher.expires_at, voucher.created_at
     );
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO reward_claims (user_id, reward_id, voucher_id, claimed_at)
       VALUES (?, ?, ?, ?)
     `).run(member.id, reward.id, voucher.id, createdAt);
-    db.exec('COMMIT');
-    return { user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(member.id)), voucher };
-  } catch (error) {
-    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* already closed */ }
-    throw error;
-  }
+    return { user: publicUser(await db.prepare('SELECT * FROM users WHERE id = ?').get(member.id)), voucher };
+  });
 }
 
-function markVoucherUsed(id, staffUserId) {
-  const voucher = db.prepare('SELECT * FROM vouchers WHERE id = ?').get(id);
+async function markVoucherUsed(id, staffUserId) {
+  const voucher = await db.prepare('SELECT * FROM vouchers WHERE id = ?').get(id);
   if (!voucher || voucher.status !== 'Open') throw fail(404, 'Open voucher not found.');
   const timestamp = nowStamp();
   if (voucher.expires_at && voucher.expires_at <= timestamp) {
-    db.prepare(`UPDATE vouchers SET status = 'Expired' WHERE id = ? AND status = 'Open'`).run(voucher.id);
+    await db.prepare(`UPDATE vouchers SET status = 'Expired' WHERE id = ? AND status = 'Open'`).run(voucher.id);
     throw fail(410, 'This voucher has expired.');
   }
-  const result = db.prepare(`
+  const result = await db.prepare(`
     UPDATE vouchers SET status = 'Used', used_at = ?, used_by = ?
     WHERE id = ? AND status = 'Open'
   `).run(timestamp, staffUserId, voucher.id);
   if (result.changes !== 1) throw fail(409, 'This voucher was already reviewed.');
-  return db.prepare('SELECT * FROM vouchers WHERE id = ?').get(voucher.id);
+  return await db.prepare('SELECT * FROM vouchers WHERE id = ?').get(voucher.id);
 }
 
-function loyaltySummary() {
-  expireOpenVouchers();
-  const repeat = db.prepare(`
+async function loyaltySummary() {
+  await expireOpenVouchers();
+  const repeat = await db.prepare(`
     SELECT COUNT(*) AS active_members,
       COALESCE(SUM(CASE WHEN visits >= 2 THEN 1 ELSE 0 END), 0) AS repeat_members
     FROM (
@@ -1385,23 +1185,23 @@ function loyaltySummary() {
       FROM bookings
       WHERE status = 'Completed' AND booking_date >= ? AND booking_date <= ?
       GROUP BY user_id
-    )
+    ) AS member_visits
   `).get(shiftDate(-90), todayISO());
-  const balances = db.prepare(`
+  const balances = await db.prepare(`
     SELECT COALESCE(SUM(loyalty_points), 0) AS points_outstanding,
       COALESCE(SUM(tier_points), 0) AS lifetime_xp,
       COUNT(*) AS members
     FROM users WHERE role = 'member'
   `).get();
   const last30Days = `${shiftDate(-30)} 00:00`;
-  const redemptions = db.prepare(`
+  const redemptions = await db.prepare(`
     SELECT COUNT(*) AS count, COALESCE(SUM(cost), 0) AS points_spent
     FROM vouchers WHERE created_at >= ?
   `).get(last30Days);
-  const vouchers = Object.fromEntries(db.prepare(`
+  const vouchers = Object.fromEntries((await db.prepare(`
     SELECT status, COUNT(*) AS count FROM vouchers GROUP BY status
-  `).all().map((row) => [row.status.toLowerCase(), row.count]));
-  const rewards = db.prepare(`
+  `).all()).map((row) => [row.status.toLowerCase(), row.count]));
+  const rewards = await db.prepare(`
     SELECT r.id, r.label, r.cost, r.active, COUNT(v.id) AS claims,
       COALESCE(SUM(v.cost), 0) AS points_spent,
       SUM(CASE WHEN v.status = 'Used' THEN 1 ELSE 0 END) AS used,
@@ -1409,7 +1209,7 @@ function loyaltySummary() {
     FROM loyalty_rewards r
     LEFT JOIN vouchers v ON v.reward_id = r.id
     GROUP BY r.id
-    ORDER BY r.cost, r.label
+    ORDER BY r.cost, r.label, r.row_seq
   `).all();
   return {
     members: balances.members,
@@ -1427,42 +1227,155 @@ function loyaltySummary() {
   };
 }
 
-function nextMemberId() {
-  const row = db.prepare(`
+async function nextMemberId() {
+  const row = await db.prepare(`
     SELECT member_id FROM users
-    WHERE member_id GLOB 'QG-[0-9][0-9][0-9][0-9][0-9][0-9]'
+    WHERE member_id ~ '^QG-[0-9]{6}$'
     ORDER BY member_id DESC LIMIT 1
   `).get();
   const next = row ? Number(row.member_id.slice(3)) + 1 : 1;
   return `QG-${String(next).padStart(6, '0')}`;
 }
 
-function seed() {
-  if (db.prepare('SELECT COUNT(*) AS n FROM stations').get().n > 0) return false;
+async function seed() {
+  if ((await db.prepare('SELECT COUNT(*) AS n FROM stations').get()).n > 0) return false;
   const insertStation = db.prepare(`
     INSERT INTO stations (id, station_code, station_name, hardware_type, status, display_specs, assigned_controllers, active_booking_ref, notes, last_cleaned)
     VALUES (?, ?, ?, ?, 'Available', ?, ?, NULL, ?, ?)
   `);
-  [
+  for (const row of [
     ['st_ps5_01', 'PS5-01', 'PlayStation 5', 'PS5', 'Single screen setup', 4, 'One PS5 and one screen', ''],
     ['st_vr_01', 'VR-01', 'VR Setup', 'VR Headset', 'VR play area', 1, 'One VR setup', '']
-  ].forEach((row) => insertStation.run(...row));
-  refreshStations();
+  ]) await insertStation.run(...row);
+  await refreshStations();
   return true;
 }
 
-const seeded = seed();
+const state = { seeded: false };
 
-function createSession(userId) {
+// Creates any missing tables, adds the starting data and repairs rows that predate
+// a column. Every step is safe to repeat, so it runs on each start.
+// Brings the database up to date and fills in the seeds. Only one process does
+// this at a time: during a deploy the new server starts while the old one runs.
+async function init() {
+  await exclusive(SETUP_LOCK, prepareDatabase);
+}
+
+async function prepareDatabase() {
+  await db.script(fs.readFileSync(path.join(__dirname, 'schema.pg.sql'), 'utf8'));
+
+  // Avatars retired in the PS5-lineup refresh fall back to a current one.
+  const setAvatar = db.prepare('UPDATE users SET avatar = ? WHERE id = ?');
+  for (const member of await db.prepare('SELECT id, avatar FROM users').all()) {
+    if (!AVATARS.includes(member.avatar)) await setAvatar.run(defaultAvatar(member.id), member.id);
+  }
+
+  const usersNeedingIdentity = await db.prepare("SELECT id, name, username, avatar FROM users WHERE username IS NULL OR username = '' OR avatar IS NULL OR avatar = ''").all();
+  for (const member of usersNeedingIdentity) {
+    const username = member.username || await uniqueUsername('', member.name);
+    const avatar = member.avatar || defaultAvatar(member.id);
+    await db.prepare('UPDATE users SET username = ?, avatar = ? WHERE id = ?').run(username, avatar, member.id);
+  }
+
+  const missingReferralCodes = await db.prepare("SELECT id FROM users WHERE referral_code IS NULL OR referral_code = ''").all();
+  const setReferralCode = db.prepare('UPDATE users SET referral_code = ? WHERE id = ?');
+  for (const member of missingReferralCodes) await setReferralCode.run(await newReferralCode(), member.id);
+
+  const insertTournamentSeed = db.prepare(`
+    INSERT INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order, station, match_minutes)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, 'PS5-01', 20)
+    ON CONFLICT DO NOTHING
+  `);
+  for (const tournament of TOURNAMENT_SEEDS) {
+    await insertTournamentSeed.run(
+      tournament.id, tournament.title, tournament.game, tournament.format, tournament.starts_at,
+      tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.sort
+    );
+  }
+
+  // Bring the three launch cups in line with the single-station monthly format once,
+  // without overwriting any cup the desk creates or edits later.
+  if (!await db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_seed_v2'").get()) {
+    const normalizeSeed = db.prepare(`
+      UPDATE tournaments
+      SET title = ?, game = ?, format = ?, starts_at = ?, entry_fee = ?, prize = ?, capacity = ?,
+        station = 'PS5-01', match_minutes = 20, accent = ?
+      WHERE id = ? AND status = 'Open'
+    `);
+    for (const tournament of TOURNAMENT_SEEDS) {
+      await normalizeSeed.run(
+        tournament.title, tournament.game, tournament.format, tournament.starts_at,
+        tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.id
+      );
+    }
+    await db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_seed_v2', 'done')").run();
+  }
+
+  // Carry any registration made before the bracket system existed into the new table.
+  if (!await db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_registrations_v1'").get()) {
+    await db.prepare(`
+      INSERT INTO tournament_registrations (id, tournament_id, user_id, status, checked_in, created_at, approved_at)
+      SELECT 'reg_' || substr(md5(random()::text || clock_timestamp()::text), 1, 12), tournament_id, user_id, 'Approved', 1, created_at, created_at
+      FROM tournament_entries
+      ON CONFLICT DO NOTHING
+    `).run();
+    await db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_registrations_v1', 'done')").run();
+  }
+
+  const insertRewardSeed = db.prepare(`
+    INSERT INTO loyalty_rewards (id, label, cost, details, active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT DO NOTHING
+  `);
+  for (const reward of REWARD_SEEDS) {
+    const timestamp = nowStamp();
+    await insertRewardSeed.run(reward.id, reward.label, reward.cost, reward.details, reward.active, timestamp, timestamp);
+  }
+
+  await db.prepare(`
+    UPDATE vouchers
+    SET reward_id = (SELECT id FROM loyalty_rewards WHERE loyalty_rewards.label = vouchers.label LIMIT 1)
+    WHERE reward_id IS NULL
+  `).run();
+
+  const missingVoucherCodes = await db.prepare("SELECT id FROM vouchers WHERE code IS NULL OR code = ''").all();
+  const setVoucherCode = db.prepare('UPDATE vouchers SET code = ? WHERE id = ?');
+  for (const voucher of missingVoucherCodes) await setVoucherCode.run(await newVoucherCode(), voucher.id);
+
+  // Vouchers from before expiry dates were stored run out 90 days after they were made.
+  const undatedVouchers = await db.prepare('SELECT id, created_at FROM vouchers WHERE expires_at IS NULL AND created_at IS NOT NULL').all();
+  const setVoucherExpiry = db.prepare('UPDATE vouchers SET expires_at = ? WHERE id = ?');
+  for (const voucher of undatedVouchers) {
+    const made = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(voucher.created_at);
+    await setVoucherExpiry.run(made && validISODate(made[1]) ? `${shiftDate(90, made[1])} ${made[2] || '00:00'}` : null, voucher.id);
+  }
+
+  await db.exec(`
+    INSERT INTO reward_claims (user_id, reward_id, voucher_id, claimed_at)
+    SELECT user_id, reward_id, id, created_at
+    FROM vouchers
+    WHERE reward_id IS NOT NULL
+    ORDER BY created_at, row_seq
+    ON CONFLICT DO NOTHING
+  `);
+  await db.prepare(`
+    UPDATE vouchers SET status = 'Expired'
+    WHERE status = 'Open' AND expires_at IS NOT NULL AND expires_at <= ?
+  `).run(nowStamp());
+
+  state.seeded = await seed();
+}
+
+async function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
   const expires = Date.now() + 14 * 24 * 60 * 60 * 1000;
-  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, userId, expires);
+  await db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, userId, expires);
   return token;
 }
 
-function userFromToken(token) {
+async function userFromToken(token) {
   if (!token) return null;
-  return db.prepare(`
+  return await db.prepare(`
     SELECT u.* FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token = ? AND s.expires_at > ?
@@ -1483,7 +1396,9 @@ function ticketText(booking) {
 
 module.exports = {
   db,
-  seeded,
+  init,
+  state,
+  isUniqueViolation,
   HARDWARE,
   TIERS,
   REFERRAL_MILESTONES,
