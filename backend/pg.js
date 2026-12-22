@@ -49,7 +49,15 @@ function getPool() {
     connectionTimeoutMillis: 10 * 1000,
     query_timeout: 20 * 1000,
     keepAlive: true,
-    application_name: 'quantum-galaxy-api'
+    application_name: 'quantum-galaxy-api',
+    // Supabase starts sessions with extra_float_digits = 0, which rounds double
+    // precision values to 15 digits when they are read: a 20-minute session (1/3
+    // hour) comes back as 0.333333333333333. Postgres's own default, 1, reads them
+    // back exactly. The pool runs this on each new connection before handing it
+    // out; if it fails, that connection is dropped and the query fails.
+    verify: (client, done) => {
+      client.query('SET extra_float_digits = 1').then(() => done(), done);
+    }
   });
   // An idle connection dropped by the server must not crash the process; the pool
   // opens a new one for the next query.
