@@ -59,7 +59,7 @@ export default function RootLayout({
           Skip to content
         </a>
         {/* The customer site's chrome lives in app/(site)/layout.tsx;
-            the staff desk has its own bare layout in app/staff/layout.tsx. */}
+            app/staff shows its own page without it. */}
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

@@ -32,7 +32,6 @@ import { Field, Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/components/auth-provider";
 import { CupsPanel, type AdminTournamentsSnapshot } from "@/components/staff/cups-panel";
-import { StaffNoAccess, StaffSignIn } from "@/components/staff/staff-sign-in";
 import { BrandMark } from "@/components/wordmark";
 import {
   apiFetch,
@@ -189,7 +188,7 @@ function Empty({ children }: { children: React.ReactNode }) {
 /* ------------------------------------------------------------------ desk */
 
 export function StaffDeskClient() {
-  const { ready, user, logout, notify } = useAuth();
+  const { user, logout, notify, refreshMe } = useAuth();
   const [date, setDate] = useState(() => isoDateOffset(0));
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [trnData, setTrnData] = useState<AdminTournamentsSnapshot | null>(null);
@@ -246,6 +245,8 @@ export function StaffDeskClient() {
       .catch((err) => {
         if (!active) return;
         notify(err instanceof ApiError ? err.message : "Could not load the desk.", "error");
+        // The session ran out: StaffGate takes the desk away once the account is gone.
+        if (err instanceof ApiError && err.status === 401) void refreshMe();
       })
       .finally(() => {
         if (active) setLoadedKey(key);
@@ -253,7 +254,7 @@ export function StaffDeskClient() {
     return () => {
       active = false;
     };
-  }, [isStaff, date, version, notify]);
+  }, [isStaff, date, version, notify, refreshMe]);
 
   const load = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -433,16 +434,8 @@ export function StaffDeskClient() {
 
   /* ---------------------------------------------------------------- gates */
 
-  if (!ready) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center">
-        <Loader2 aria-label="Loading" className="size-5 animate-spin text-violet-soft" />
-      </div>
-    );
-  }
-
-  if (!user) return <StaffSignIn />;
-  if (!isStaff) return <StaffNoAccess />;
+  // StaffGate only opens the desk for staff; this is for the moment after signing out.
+  if (!user || !isStaff) return null;
 
   const stats: Array<{ k: string; v: string | number; note?: string }> = overview
     ? [

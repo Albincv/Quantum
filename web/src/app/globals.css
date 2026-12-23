@@ -174,7 +174,7 @@
 
 /* The staff desk is out of scope for the customer redesign: while it is on the
    page (dialogs included, which portal to <body>), it keeps its own palette.
-   Its fonts are restored in app/staff/layout.tsx. */
+   Its fonts are restored in components/staff/staff-desk.tsx. */
 :root:has(.desk) {
   --color-canvas: #050308;
   --color-surface: #0c0914;
