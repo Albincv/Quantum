@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { Badge, statusVariant } from "@/components/ui/badge";
+import { bookingSavings } from "@/components/booking/savings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -131,7 +132,24 @@ type Confirmation = {
   run: () => Promise<void>;
 };
 
+/** A voucher worth money or time belongs on a booking, so the price and the takings agree. */
+const comesOffBooking = (v: ApiVoucher) => v.kind === "credit" || v.kind === "hour";
+
+const canTakeVoucher = (b: ApiBooking | null) =>
+  Boolean(b) && ["Confirmed", "Checked-in"].includes(b!.status) && !b!.promo_code && !b!.referral_coupon_id && !b!.voucher_id;
+
 /* ------------------------------------------------------------------ small pieces */
+
+/** Why a booking costs what it does, under its price. */
+function SavingsNote({ booking }: { booking: ApiBooking }) {
+  const parts = bookingSavings(booking);
+  if (parts.length === 0) return null;
+  return (
+    <p className="mt-0.5 text-xs text-fg-subtle tnum">
+      {parts.map((part) => `${part.label} ${part.value}`).join(" · ")}
+    </p>
+  );
+}
 
 function Card({
   title,
@@ -558,6 +576,7 @@ export function StaffDeskClient() {
                             ·{" "}
                             {inr(scanResult.reservation.final_amount)}
                           </p>
+                          <SavingsNote booking={scanResult.reservation} />
                         </div>
                         <div className="flex items-center gap-2">
                           <Badge variant={statusVariant(scanResult.reservation.status)}>
@@ -594,21 +613,45 @@ export function StaffDeskClient() {
                             <span className="min-w-0 truncate text-fg-muted">
                               <span className="font-mono text-violet-soft">{v.code}</span> · {v.label}
                             </span>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              disabled={busyKey === `voucher-${v.id}`}
-                              onClick={() =>
-                                void runAction(
-                                  `voucher-${v.id}`,
-                                  () => post(`/api/admin/vouchers/${v.id}/use`),
-                                  "Voucher marked used.",
-                                  "Could not mark the voucher used.",
-                                )
-                              }
-                            >
-                              Use
-                            </Button>
+                            {comesOffBooking(v) ? (
+                              canTakeVoucher(scanResult.reservation) ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={busyKey === `voucher-${v.id}`}
+                                  onClick={() =>
+                                    void runAction(
+                                      `voucher-${v.id}`,
+                                      () => post(`/api/admin/vouchers/${v.id}/apply`, { booking_id: scanResult.reservation!.id }),
+                                      "Taken off today's booking.",
+                                      "Could not use the voucher on this booking.",
+                                    )
+                                  }
+                                >
+                                  Use on this booking
+                                </Button>
+                              ) : (
+                                <span className="shrink-0 text-xs text-fg-subtle">
+                                  {scanResult.reservation ? "One coupon a booking" : "Used when booking"}
+                                </span>
+                              )
+                            ) : (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={busyKey === `voucher-${v.id}`}
+                                onClick={() =>
+                                  void runAction(
+                                    `voucher-${v.id}`,
+                                    () => post(`/api/admin/vouchers/${v.id}/use`),
+                                    "Voucher marked used.",
+                                    "Could not mark the voucher used.",
+                                  )
+                                }
+                              >
+                                Use
+                              </Button>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -786,6 +829,7 @@ export function StaffDeskClient() {
                             {b.hardware_name} · {b.session_type} · {formatDurationLabel(Math.round(b.duration_hours * 60))} ·{" "}
                             {inr(b.final_amount)} · <span className="font-mono">{b.booking_reference}</span>
                           </p>
+                          <SavingsNote booking={b} />
                         </div>
                       </div>
                       <div className="flex shrink-0 gap-1.5">
@@ -969,7 +1013,7 @@ export function StaffDeskClient() {
                           {v.status === "Used" && v.used_by_name ? ` · used by ${v.used_by_name}` : ""}
                         </p>
                       </div>
-                      {v.status === "Open" ? (
+                      {v.status === "Open" && !comesOffBooking(v) ? (
                         <Button
                           size="sm"
                           disabled={busyKey === `voucher-${v.id}`}

@@ -8,15 +8,14 @@ import { evening } from "@/components/evening/state";
 import { useLineReveal } from "@/components/motion/reveal";
 import { gsap, prefersReducedMotion } from "@/lib/gsap";
 import { GAMES, type Game } from "@/lib/data";
-import { signFor, svgPath } from "./signs";
+import { GameArt } from "./game-art";
+import { GameTitle } from "./game-title";
+import { POSTERS } from "./posters";
+import { signFor } from "./signs";
 
 const COUNT = GAMES.length;
 const mod = (n: number, m: number) => ((n % m) + m) % m;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-function playersLabel(game: Game) {
-  return game.players === "1" ? "1 player" : `${game.players} players`;
-}
 
 /** Where a card sits in the deck: the front, the two fanned behind it, and
  *  the rest out of sight. Kept in step with .deck-card[data-depth] in
@@ -24,10 +23,12 @@ function playersLabel(game: Game) {
 type Pose = { xPercent: number; x: number; y: number; rotation: number; scale: number; autoAlpha: number };
 const POSES: Pose[] = [
   { xPercent: 0, x: 0, y: 0, rotation: 0, scale: 1, autoAlpha: 1 },
-  { xPercent: 8, x: 0, y: 6, rotation: 4, scale: 0.93, autoAlpha: 0.75 },
-  { xPercent: 15, x: 0, y: 12, rotation: 8, scale: 0.86, autoAlpha: 0.4 },
+  { xPercent: 12, x: 0, y: 4, rotation: 5, scale: 0.93, autoAlpha: 1 },
+  { xPercent: 23, x: 0, y: 12, rotation: 10, scale: 0.86, autoAlpha: 1 },
 ];
-const FAR: Pose = { xPercent: 18, x: 0, y: 16, rotation: 10, scale: 0.8, autoAlpha: 0 };
+const FAR: Pose = { xPercent: 28, x: 0, y: 20, rotation: 13, scale: 0.8, autoAlpha: 0 };
+/** How far the front card leans (degrees), and how long it takes to get there (s). */
+const LEAN = { x: 7, y: 9, ease: 0.22 };
 /** Where the last card waits to be pulled back in from the left. */
 const IN_LEFT: Pose = { xPercent: -95, x: 0, y: 0, rotation: -12, scale: 0.96, autoAlpha: 0 };
 const poseAt = (depth: number) => POSES[depth] ?? FAR;
@@ -45,7 +46,7 @@ function between(a: Pose, b: Pose, t: number): Pose {
   };
 }
 
-/** The particles re-form into a game's sign, sweeping in from `dir`
+/** The frame of particles re-forms in a game's colour, sweeping in from `dir`
  *  (evening/scene.ts eases them over). */
 function showSign(slug: string, dir: 1 | -1) {
   const chosen = signFor(slug);
@@ -66,11 +67,13 @@ type Drag = { id: number; x: number; y: number; lastX: number; lastT: number; vx
 /**
  * Six o'clock, the dusk going violet: pick the game.
  *
- * The library as a deck of cards. Throw the front one aside (or flick it) for
- * the next game, drag the other way to pull the last one back, or use the
- * arrows or the arrow keys. Behind the deck the evening's points re-form
- * into the front game's sign, sweeping in from the side the deck moved, and
- * the light in the section takes its colour. A tap on the front card, or
+ * The library as a deck of posters, each a picture of what the game is about
+ * with its title across it (game-art.tsx, game-title.tsx). The front card leans to a mouse, to the phone's tilt or,
+ * left alone, slowly by itself, and a light crosses it as it does. Throw it
+ * aside (or flick it) for the next game, drag the other way to pull the last
+ * one back, or use the arrows or the arrow keys. Round the deck the
+ * evening's points stand as a frame of light, which re-forms in the front
+ * game's colour from the side the deck moved, and the section's light with it. A tap on the front card, or
  * the button under the deck, books the room for that game.
  */
 export function Games() {
@@ -81,7 +84,11 @@ export function Games() {
   const flying = useRef(new Set<HTMLElement>());
   const drag = useRef<Drag | null>(null);
   const dragged = useRef(false);
+  /** Where the mouse is over the deck (−1 to 1 each way), if it is. */
+  const hover = useRef<{ x: number; y: number } | null>(null);
   const [front, setFront] = useState(0);
+  /** The pictures wait until the section is close. */
+  const [near, setNear] = useState(false);
   const { openBooking } = useAuth();
   useLineReveal(root);
 
@@ -99,7 +106,7 @@ export function Games() {
     });
   };
 
-  /** A new front card: the deck, the sign behind it and the section's light follow. */
+  /** A new front card: the deck, the light round it and in the section follow. */
   const choose = (next: number, dir: 1 | -1) => {
     const i = mod(next, COUNT);
     if (i === frontRef.current) return;
@@ -153,13 +160,62 @@ export function Games() {
   const next = () => throwFront(-1);
   const prev = () => pullBack();
 
-  // The first card's sign, also after coming back from another page.
+  // The first card's light, also after coming back from another page.
   useEffect(() => {
     showSign(GAMES[0].slug, 1);
     layout(true);
     const all = cards.current;
     return () => {
       all.forEach((card) => card && gsap.killTweensOf(card));
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        setNear(true);
+        io.disconnect();
+      },
+      { rootMargin: "150% 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  // The front card's lean and the light on it, while the deck is on screen.
+  useEffect(() => {
+    const el = deck.current;
+    if (!el || prefersReducedMotion()) return;
+    const lean = { x: 0, y: 0 };
+    let running = false;
+    const tick = (time: number, delta: number) => {
+      const d = drag.current;
+      const at = hover.current;
+      let x = Math.sin(time * 0.62) * 0.42 + evening.look.yaw * 4.5;
+      let y = Math.sin(time * 0.47 + 1) * 0.3 + evening.look.pitch * 6;
+      if (d?.on) x = clamp((d.lastX - d.x) / 130, -1, 1);
+      else if (at) ({ x, y } = at);
+      const k = 1 - Math.exp(-delta / 1000 / LEAN.ease);
+      lean.x += (clamp(x, -1, 1) - lean.x) * k;
+      lean.y += (clamp(y, -1, 1) - lean.y) * k;
+      el.style.setProperty("--lx", lean.x.toFixed(4));
+      el.style.setProperty("--ly", lean.y.toFixed(4));
+      el.style.setProperty("--ry", `${(lean.x * LEAN.y).toFixed(3)}deg`);
+      el.style.setProperty("--rx", `${(-lean.y * LEAN.x).toFixed(3)}deg`);
+    };
+    const io = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting === running) return;
+      running = entry.isIntersecting;
+      if (running) gsap.ticker.add(tick);
+      else gsap.ticker.remove(tick);
+    });
+    io.observe(el);
+    return () => {
+      io.disconnect();
+      gsap.ticker.remove(tick);
     };
   }, []);
 
@@ -170,6 +226,13 @@ export function Games() {
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse") {
+      const box = event.currentTarget.getBoundingClientRect();
+      hover.current = {
+        x: clamp(((event.clientX - box.left) / box.width) * 2 - 1, -1, 1),
+        y: clamp(((event.clientY - box.top) / box.height) * 2 - 1, -1, 1),
+      };
+    }
     const d = drag.current;
     if (!d || event.pointerId !== d.id) return;
     const dx = event.clientX - d.x;
@@ -219,6 +282,10 @@ export function Games() {
     const d = drag.current;
     drag.current = null;
     if (!d?.on) return;
+    // The click a drag ends with is not a tap on the card; the next one is.
+    window.setTimeout(() => {
+      dragged.current = false;
+    }, 60);
     const dx = event.clientX - d.x;
     const w = cards.current[frontRef.current]?.offsetWidth ?? 280;
     const flick = Math.abs(d.vx) > 0.5 && Math.sign(d.vx) === Math.sign(dx) && event.timeStamp - d.lastT < 90;
@@ -235,6 +302,7 @@ export function Games() {
   const onPointerCancel = () => {
     if (drag.current?.on) layout();
     drag.current = null;
+    dragged.current = false;
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -270,9 +338,9 @@ export function Games() {
         </div>
 
         <div className="lg:col-span-7 lg:row-span-2">
-          {/* The deck, with the box the sign forms in behind it. */}
+          {/* The deck, with the box its frame of light forms in. */}
           <div className="relative mx-auto w-[min(68vw,17.5rem)] sm:w-[19rem] lg:w-[21rem]">
-            <div aria-hidden="true" data-anchor="sign" className="pointer-events-none absolute -inset-x-[16%] -inset-y-[9%]" />
+            <div aria-hidden="true" data-anchor="sign" className="pointer-events-none absolute -inset-x-[13%] -inset-y-[9%]" />
             <div
               ref={deck}
               role="group"
@@ -283,7 +351,10 @@ export function Games() {
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerCancel}
-              className="relative aspect-[3/4] w-full cursor-grab touch-pan-y select-none active:cursor-grabbing"
+              onPointerLeave={() => {
+                hover.current = null;
+              }}
+              className="deck relative aspect-[3/4] w-full cursor-grab touch-pan-y select-none active:cursor-grabbing"
             >
               {GAMES.map((g, i) => {
                 const depth = mod(i - front, COUNT);
@@ -310,22 +381,21 @@ export function Games() {
                       else if (depth === COUNT - 1) prev();
                       else choose(i, 1);
                     }}
-                    className="deck-card flex flex-col justify-between rounded-[1.5rem] p-5 text-left text-[#edf0f5] outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4 focus-visible:ring-offset-canvas md:p-6"
+                    className="deck-card rounded-[1.5rem] text-left text-[#edf0f5] outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4 focus-visible:ring-offset-canvas"
                     style={{ "--card-accent": `rgb(${s.rgb.join(" ")})` } as CSSProperties}
                   >
-                    <span className="flex items-start justify-between gap-3">
-                      <span className="pt-1 text-[0.75rem] font-medium text-[#c3c9d6]">{g.genre}</span>
-                      <svg aria-hidden="true" viewBox="-1.1 -1.4 2.2 2.8" className="deck-sign h-14 w-11 shrink-0 overflow-visible">
-                        {s.paths.map((path, k) => (
-                          <path key={k} d={svgPath(path)} pathLength={1} />
-                        ))}
-                      </svg>
-                    </span>
-                    <span className="block">
-                      <span className="deck-title block">{g.title}</span>
-                      <span className="mt-4 flex items-center justify-between gap-3 text-[0.75rem] text-[#c3c9d6]">
-                        <span className="tnum">{playersLabel(g)}</span>
-                        <span className="deck-tap font-medium text-[#edf0f5]">Tap to book</span>
+                    <span className="deck-face">
+                      <GameArt slug={g.slug} load={near && (depth < 3 || depth === COUNT - 1)} lit={isFront || depth === 1} />
+                      <span className="deck-words flex flex-col justify-between">
+                        <span className="deck-genre self-start">{POSTERS[g.slug] ? null : g.genre}</span>
+                        <span className="block">
+                          {/* A real poster carries its own title. */}
+                          {POSTERS[g.slug] ? null : <GameTitle slug={g.slug} title={g.title} />}
+                          <span className="mt-4 flex items-center justify-between gap-3 text-[0.8125rem] text-[#c9cfdb]">
+                            <span className="tnum">{g.play}</span>
+                            <span className="deck-tap font-semibold text-[#edf0f5]">Tap to book</span>
+                          </span>
+                        </span>
                       </span>
                     </span>
                   </button>
@@ -360,8 +430,7 @@ export function Games() {
             </button>
           </div>
           <p aria-live="polite" className="text-center text-[0.9375rem] text-fg-muted lg:text-left">
-            <span className="font-medium text-fg">{game.title}</span>. {game.genre}, {playersLabel(game)}
-            {game.players === "1" ? "" : `, usually played by ${game.recommendedPlayers}`}.
+            <span className="font-medium text-fg">{game.title}</span>. {game.genre}, {game.play}.
           </p>
           <button
             type="button"

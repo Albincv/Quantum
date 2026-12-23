@@ -1,16 +1,19 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, Bell, Loader2, MessageCircle, X } from "lucide-react";
+import { AlertCircle, Bell, Check, Loader2, MessageCircle, X } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { Field, Input, NativeSelect } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { useAuth, type BookingPreset } from "@/components/auth-provider";
 import { MOTION_OK, gsap, useGSAP } from "@/lib/gsap";
 import {
   apiFetch,
   ApiError,
   type ApiBooking,
+  type ApiReward,
+  type ApiVoucher,
   type AvailabilityResponse,
   type AvailabilitySlot,
 } from "@/lib/api";
@@ -33,12 +36,13 @@ import {
   inr,
   isoDateOffset,
 } from "@/lib/format";
+import { bonusHoursFor, priceSession, type Coupon } from "@/lib/pricing";
 
-type AppliedPromo = {
+type PromoCheck = {
   code: string;
   promo_discount: number;
-  tier_discount: number;
-  total: number;
+  discount_type?: "percentage" | "fixed";
+  discount_value?: number;
 };
 
 type SlotResult = {
@@ -52,8 +56,16 @@ type DayChip = { iso: string; top: string; day: number; label: string };
 /** 0 (no VR) up to the per-booking limit. */
 const VR_CHOICES = Array.from({ length: VR_MAX_TURNS + 1 }, (_, i) => i);
 
-function slotKey(date: string, hardware: string, durationMinutes: number) {
-  return `${date}|${hardware}|${durationMinutes}`;
+/** `version` goes up to ask again when the room may have changed under us. */
+function slotKey(date: string, hardware: string, durationMinutes: number, version: number) {
+  return `${date}|${hardware}|${durationMinutes}|${version}`;
+}
+
+/** What a claimed reward, or one about to be, takes off a booking. */
+function rewardOff({ kind, value = 0 }: Pick<ApiReward | ApiVoucher, "kind" | "value">) {
+  if (kind === "credit") return { kind: "credit" as const, amount: value };
+  if (kind === "hour") return { kind: "hour" as const, hours: value };
+  return null;
 }
 
 function count(n: number, one: string, many = `${one}s`) {
@@ -97,6 +109,50 @@ function Row({
       </dd>
     </div>
   );
+}
+
+/** A perk the member can switch on or off, or a word on why it isn't there. */
+function Perk({
+  title,
+  note,
+  checked,
+  onChange,
+}: {
+  title: string;
+  note: string;
+  checked?: boolean;
+  onChange?: (next: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div
+      className={cn(
+        "flex min-h-[4.25rem] items-center justify-between gap-5 rounded-2xl border px-4 py-3.5 transition-colors duration-300 sm:px-5",
+        checked ? "border-lamp/40 bg-lamp/[0.06]" : "border-hairline-strong",
+      )}
+    >
+      <div className="min-w-0">
+        <p id={id} className={cn("text-[0.9375rem]", onChange ? "text-fg" : "text-fg-muted")}>
+          {title}
+        </p>
+        <p className="mt-0.5 text-[0.8125rem] leading-snug text-fg-subtle">{note}</p>
+      </div>
+      {onChange ? (
+        <Switch
+          checked={Boolean(checked)}
+          onCheckedChange={onChange}
+          aria-labelledby={id}
+          className={checked ? "bg-lamp" : undefined}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** What a coupon takes off, large, on the stub of its ticket. */
+function stubOf(off: Coupon["off"]) {
+  if (off.kind === "hour") return `${off.hours} h`;
+  return off.kind === "percentage" ? `${off.percent}%` : inr(off.amount);
 }
 
 /** One question on the sheet: its name on the left, the answer on the right. */
@@ -227,6 +283,7 @@ export function BookingStudio({
     day: `${uid}-day`,
     time: `${uid}-time`,
     vr: `${uid}-vr`,
+    rewards: `${uid}-rewards`,
   };
 
   const rescheduleTarget = preset?.rescheduleBooking || null;
@@ -234,10 +291,12 @@ export function BookingStudio({
   // bookings can still be moved, so a reschedule keeps the booking's own hardware.
   const hardware: "ps5" | "vr" = rescheduleTarget?.hardware_id === "vr" ? "vr" : "ps5";
 
+  const movingId = rescheduleTarget?.id ?? "";
+
   const [players, setPlayers] = useState<number>(preset?.players || 2);
   const [durationMinutes, setDurationMinutes] = useState<number>(
     rescheduleTarget
-      ? Math.round(rescheduleTarget.duration_hours * 60)
+      ? Math.round((rescheduleTarget.duration_hours - (rescheduleTarget.bonus_hours ?? 0)) * 60)
       : validDuration(preset?.durationMinutes),
   );
   const [vrTurns, setVrTurns] = useState<number>(() =>
@@ -253,16 +312,21 @@ export function BookingStudio({
   );
   const sheetRef = useRef<HTMLDivElement>(null);
   const timeRowRef = useRef<HTMLDivElement>(null);
+  const rewardsRowRef = useRef<HTMLDivElement>(null);
 
   const [slotResult, setSlotResult] = useState<SlotResult | null>(null);
+  const [slotVersion, setSlotVersion] = useState(0);
   const [selectedStart, setSelectedStart] = useState<string>(preset?.startTime || "");
 
   const [promoInput, setPromoInput] = useState("");
-  const [appliedPromo, setAppliedPromo] = useState<AppliedPromo | null>(null);
   const [promoStatus, setPromoStatus] = useState("");
   const [promoOpen, setPromoOpen] = useState(false);
-  const [couponId, setCouponId] = useState("");
-  const [couponDiscount, setCouponDiscount] = useState(0);
+  /** The one coupon on this booking: a reward, a referral coupon or a promo code. */
+  const [coupon, setCoupon] = useState<Coupon | null>(null);
+  const [claiming, setClaiming] = useState("");
+  /** The tier's free hour after the session is on unless they turn it down. */
+  const [wantsBonus, setWantsBonus] = useState(true);
+  const [wantsMonthly, setWantsMonthly] = useState(false);
 
   const [waitlistTime, setWaitlistTime] = useState("");
   const [waitlistBusy, setWaitlistBusy] = useState(false);
@@ -313,11 +377,11 @@ export function BookingStudio({
   // request, so a stale answer never shows as current and loading is derived.
   useEffect(() => {
     if (!date) return;
-    const key = slotKey(date, hardware, durationMinutes);
+    const key = slotKey(date, hardware, durationMinutes, slotVersion);
     let active = true;
-    apiFetch<AvailabilityResponse>(
-      `/api/availability?date=${encodeURIComponent(date)}&hardware=${hardware}&duration_minutes=${durationMinutes}`,
-    )
+    const query = new URLSearchParams({ date, hardware, duration_minutes: String(durationMinutes) });
+    if (movingId) query.set("moving", movingId);
+    apiFetch<AvailabilityResponse>(`/api/availability?${query}`)
       .then((res) => {
         if (!active) return;
         const slots = res.slots || [];
@@ -338,61 +402,79 @@ export function BookingStudio({
     return () => {
       active = false;
     };
-  }, [date, hardware, durationMinutes]);
+  }, [date, hardware, durationMinutes, slotVersion, movingId]);
 
-  const requestKey = slotKey(date, hardware, durationMinutes);
+  const requestKey = slotKey(date, hardware, durationMinutes, slotVersion);
   const current = slotResult && slotResult.key === requestKey ? slotResult : null;
   const slotsLoading = Boolean(date) && !current;
   const slots = current?.slots ?? [];
   const slotsError = current?.error ?? "";
 
-  // Price: the PS5 hourly rate for the group, plus each VR turn. Mirrors
-  // priceBooking() in backend/db.js; the server's figure is the one charged.
+  const tier = useMemo(
+    () => (user && me?.tiers.find((t) => t.name === user.membership_tier)) || null,
+    [user, me],
+  );
+
+  // A tier's free hours, played straight after the session if the room is free.
+  const hours = durationMinutes / 60;
+  const bonusEvery = hardware === "ps5" ? (tier?.bonus_every ?? 0) : 0;
+  const bonusEarned = bonusHoursFor(bonusEvery, hours, Infinity);
+  const chosenSlot = slots.find((s) => s.open && s.time === selectedStart);
+  const bonusPossible = chosenSlot ? bonusHoursFor(bonusEvery, hours, chosenSlot.free_after ?? 0) : 0;
+  const bonus = wantsBonus ? bonusPossible : 0;
+  const heldMinutes = durationMinutes + bonus * 60;
+
+  // The month's free hour, while the month of the chosen day still has it.
+  const month = date.slice(0, 7);
+  const monthlyFree = Boolean(tier?.monthly_hours) && Boolean(month) && !(me?.monthly_hours_used ?? []).includes(month);
+  const monthlyHour = !rescheduleTarget && monthlyFree && wantsMonthly;
+
+  // Each coupon they hold, and any reward their points could claim right now.
+  const wallet: Array<{ coupon: Coupon; expires: string | null }> = [
+    ...(me?.vouchers ?? []).flatMap((v) => {
+      const off = v.status === "Open" ? rewardOff(v) : null;
+      return off ? [{ coupon: { source: "voucher" as const, id: v.id, label: v.label, off }, expires: v.expires_at }] : [];
+    }),
+    ...(me?.coupons ?? [])
+      .filter((c) => c.status === "Open")
+      .map((c) => ({
+        coupon: { source: "referral" as const, id: c.id, label: c.label, off: { kind: "credit" as const, amount: c.amount } },
+        expires: c.expires_at,
+      })),
+    ...(coupon?.source === "promo" ? [{ coupon, expires: null }] : []),
+  ];
+  const claimable = (me?.rewards ?? []).filter((r) => rewardOff(r) && !r.claimed && (user?.loyalty_points ?? 0) >= r.cost);
+
+  // Price: the PS5 hourly rate for the group, plus each VR turn, less what comes off.
   const ps5Rate = PS5_RATES.find((r) => r.players === players)?.rate ?? PS5_RATES[0].rate;
   const ps5Amount = Math.round(ps5Rate * (durationMinutes / 60));
   const vrAmount = vrTurns * VR_PRICE_PER_TURN;
-  const subtotal = ps5Amount + vrAmount;
+  const price = priceSession({
+    hourRate: ps5Rate,
+    hours,
+    vrAmount,
+    tierRate: tier?.discount ?? 0,
+    monthlyHour,
+    coupon,
+  });
+  const total = rescheduleTarget ? rescheduleTarget.final_amount : price.total;
 
-  const tierDiscountRate = useMemo(() => {
-    if (!user || !me?.tiers) return 0;
-    return me.tiers.find((t) => t.name === user.membership_tier)?.discount ?? 0;
-  }, [user, me]);
-
-  const tierDiscount = Math.round(subtotal * tierDiscountRate);
-  const promoDiscount = appliedPromo?.promo_discount ?? 0;
-  const finalAmount = Math.max(0, subtotal - tierDiscount - promoDiscount - couponDiscount);
-  const total = rescheduleTarget ? rescheduleTarget.final_amount : finalAmount;
-
-  const xpEarned = Math.max(1, Math.round((durationMinutes / 60) * XP_PER_HOUR));
+  const xpEarned = Math.max(1, Math.round((heldMinutes / 60) * XP_PER_HOUR));
 
   const openSlots = slots.filter((s) => s.open);
   const allClosed = !slotsLoading && !slotsError && slots.length > 0 && openSlots.length === 0;
-  const endTime = selectedStart ? until(selectedStart, durationMinutes) : "";
-
-  /** Promo and coupon amounts depend on players, length and VR turns. */
-  function clearDiscounts() {
-    setAppliedPromo(null);
-    setPromoStatus("");
-    setCouponId("");
-    setCouponDiscount(0);
-  }
+  const endTime = selectedStart ? until(selectedStart, heldMinutes) : "";
 
   function selectPlayers(next: number) {
-    if (next === players) return;
     setPlayers(next);
-    clearDiscounts();
   }
 
   function selectDuration(next: number) {
-    if (next === durationMinutes) return;
     setDurationMinutes(next);
-    clearDiscounts();
   }
 
   function selectVrTurns(next: number) {
-    if (next === vrTurns) return;
     setVrTurns(next);
-    clearDiscounts();
   }
 
   function selectDate(next: string) {
@@ -407,7 +489,6 @@ export function BookingStudio({
   async function handleApplyPromo() {
     const code = promoInput.trim().toUpperCase();
     if (!code) {
-      setAppliedPromo(null);
       setPromoStatus("");
       return;
     }
@@ -416,12 +497,9 @@ export function BookingStudio({
       notify("Sign in or create a free account to use a promo code.");
       return;
     }
-    // One discount code per booking: a promo replaces any chosen coupon.
-    setCouponId("");
-    setCouponDiscount(0);
     setPromoStatus("Checking code…");
     try {
-      const res = await apiFetch<AppliedPromo>("/api/promo-codes/validate", {
+      const res = await apiFetch<PromoCheck>("/api/promo-codes/validate", {
         method: "POST",
         body: JSON.stringify({
           hardware_id: "ps5",
@@ -431,44 +509,39 @@ export function BookingStudio({
           promo_code: code,
         }),
       });
-      setAppliedPromo(res);
-      setPromoStatus(`${res.code} applied. You save ${inr(res.promo_discount)}.`);
+      // One coupon per booking: this replaces any other.
+      setCoupon({
+        source: "promo",
+        id: res.code,
+        label: res.code,
+        off:
+          res.discount_type === "percentage"
+            ? { kind: "percentage", percent: res.discount_value ?? 0 }
+            : { kind: "upto", amount: res.discount_value ?? res.promo_discount },
+      });
+      setPromoStatus("");
+      setPromoInput("");
+      setPromoOpen(false);
     } catch (err) {
-      setAppliedPromo(null);
       setPromoStatus(err instanceof ApiError ? err.message : "Could not apply code.");
     }
   }
 
-  function removePromo() {
-    setAppliedPromo(null);
-    setPromoStatus("");
-    setPromoInput("");
-  }
-
-  async function handleCouponChange(nextId: string) {
-    setCouponId(nextId);
-    if (!nextId) {
-      setCouponDiscount(0);
-      return;
-    }
-    // One discount code per booking: a coupon replaces any applied promo.
-    removePromo();
+  /** Spends the points and puts the reward straight on this booking. */
+  async function handleClaim(reward: ApiReward) {
+    setClaiming(reward.id);
     try {
-      const res = await apiFetch<{ coupon_discount: number }>("/api/coupons/validate", {
+      const res = await apiFetch<{ voucher: ApiVoucher }>("/api/rewards/redeem", {
         method: "POST",
-        body: JSON.stringify({
-          hardware_id: "ps5",
-          player_count: players,
-          duration_minutes: durationMinutes,
-          vr_turns: vrTurns,
-          referral_coupon_id: nextId,
-        }),
+        body: JSON.stringify({ reward_id: reward.id }),
       });
-      setCouponDiscount(res.coupon_discount || 0);
+      await refreshMe();
+      const off = rewardOff(res.voucher);
+      if (off) setCoupon({ source: "voucher", id: res.voucher.id, label: res.voucher.label, off });
     } catch (err) {
-      setCouponId("");
-      setCouponDiscount(0);
-      notify(err instanceof ApiError ? err.message : "Coupon could not be applied.", "error");
+      notify(err instanceof ApiError ? err.message : "Could not claim the reward.", "error");
+    } finally {
+      setClaiming("");
     }
   }
 
@@ -534,7 +607,7 @@ export function BookingStudio({
           `/api/bookings/${rescheduleTarget.id}/reschedule`,
           {
             method: "POST",
-            body: JSON.stringify({ booking_date: date, start_time: selectedStart }),
+            body: JSON.stringify({ booking_date: date, start_time: selectedStart, bonus_hours: hardware === "ps5" ? bonus : undefined }),
           },
         );
         await refreshMe();
@@ -542,6 +615,8 @@ export function BookingStudio({
         onDone?.();
         openTicket(res.booking);
       } else {
+        // One that can't be used here stays theirs, and the total already says so.
+        const useCoupon = price.couponProblem ? null : coupon;
         const res = await apiFetch<{ booking: ApiBooking }>("/api/bookings", {
           method: "POST",
           body: JSON.stringify({
@@ -551,8 +626,11 @@ export function BookingStudio({
             booking_date: date,
             start_time: selectedStart,
             duration_minutes: durationMinutes,
-            promo_code: appliedPromo?.code || undefined,
-            referral_coupon_id: couponId || undefined,
+            bonus_hours: bonus,
+            monthly_hour: monthlyHour || undefined,
+            promo_code: useCoupon?.source === "promo" ? useCoupon.id : undefined,
+            referral_coupon_id: useCoupon?.source === "referral" ? useCoupon.id : undefined,
+            voucher_id: useCoupon?.source === "voucher" ? useCoupon.id : undefined,
             channel: "website",
           }),
         });
@@ -563,17 +641,32 @@ export function BookingStudio({
       }
     } catch (err) {
       setSubmitError(err instanceof ApiError ? err.message : "Could not complete the booking.");
+      // Someone got there first: show the room, and the member's rewards, as they are now.
+      if (err instanceof ApiError && err.status === 409) {
+        setSlotVersion((v) => v + 1);
+        void refreshMe();
+      }
     } finally {
       setSubmitting(false);
     }
   }
 
   // Signed in from "Sign in to confirm": finish the booking they asked for.
-  // Closing the sign-in without an account lets it go.
+  // Closing the sign-in without an account lets it go, and a member with a
+  // free hour or a coupon to use sees that first, as it changes the price.
   useEffect(() => {
     if (!confirmAfterAuth.current) return;
     if (!user) {
       if (!authOpen) confirmAfterAuth.current = false;
+      return;
+    }
+    if (monthlyFree || wallet.length || claimable.length) {
+      confirmAfterAuth.current = false;
+      notify("You have rewards you can use on this booking. Check the total, then confirm.");
+      rewardsRowRef.current?.scrollIntoView({
+        block: "center",
+        behavior: window.matchMedia(MOTION_OK).matches ? "smooth" : "auto",
+      });
       return;
     }
     // On the next tick, once the sign-in has settled; a re-render before then
@@ -592,7 +685,7 @@ export function BookingStudio({
     void handleConfirm();
   }
 
-  const whatsappFallbackHref = useMemo(() => {
+  const whatsappFallbackHref = (() => {
     const lines = [
       rescheduleTarget
         ? `Hi Quantum Galaxy, I'd like to move booking ${rescheduleTarget.booking_reference}.`
@@ -602,16 +695,15 @@ export function BookingStudio({
         : `Session: PS5, ${count(players, "player")}`,
       ...(rescheduleTarget ? [] : [vrTurns ? `VR: ${count(vrTurns, "turn")} of ${VR_TURN_MINUTES} minutes` : "VR: none"]),
       `Date: ${formatDateLabel(date) || date}`,
-      `Length: ${formatDurationLabel(durationMinutes)}`,
-      selectedStart ? `Time: ${formatTimeRange12(selectedStart, endTimeFromStart(selectedStart, durationMinutes / 60))}` : "Time: flexible",
+      `Length: ${formatDurationLabel(durationMinutes)}${bonus ? ` and ${bonus} free` : ""}`,
+      selectedStart ? `Time: ${formatTimeRange12(selectedStart, endTimeFromStart(selectedStart, heldMinutes / 60))}` : "Time: flexible",
       `Estimate: ${inr(total)}`,
     ];
     return `${LOUNGE.whatsapp}?text=${encodeURIComponent(lines.join("\n"))}`;
-  }, [rescheduleTarget, players, vrTurns, date, durationMinutes, selectedStart, total]);
+  })();
 
   const maxDate = isoDateOffset(180);
   const minDate = isoDateOffset(0);
-  const openCoupons = (me?.coupons || []).filter((c) => c.status === "Open");
   const onStrip = dates.some((d) => d.iso === date);
 
   // ---------------------------------------------------------------- pieces
@@ -626,29 +718,129 @@ export function BookingStudio({
       ? "Confirm booking"
       : "Sign in to confirm";
 
-  const discounts = !rescheduleTarget ? (
-    <div className="flex flex-col gap-5">
-      {appliedPromo || promoOpen ? (
-        <Field
-          label="Promo code"
-          htmlFor="booking-promo"
-          hint={promoStatus || undefined}
-          tone={appliedPromo ? "success" : "default"}
-        >
-          {appliedPromo ? (
-            <div className="flex h-11 items-center justify-between rounded-xl border border-success/30 bg-success/[0.06] pr-1.5 pl-3.5">
-              <span className="text-sm font-medium tracking-[0.04em] text-fg tnum">{appliedPromo.code}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Remove promo code"
-                onClick={removePromo}
-              >
-                <X />
-              </Button>
-            </div>
+  const hoursWord = (n: number) => `${n} free ${n === 1 ? "hour" : "hours"}`;
+  const roomAfter = selectedStart ? until(selectedStart, durationMinutes + bonusPossible * 60) : "";
+  const bonusPerk =
+    bonusEarned === 0 ? null : !chosenSlot ? (
+      <Perk
+        title={`${hoursWord(bonusEarned)} after your session`}
+        note="Choose a start time. The ones marked “free” have the room open afterwards."
+      />
+    ) : bonusPossible === 0 ? (
+      <Perk
+        title="No free hour at this time"
+        note={roomAfter === "midnight" ? "We close at midnight. Start earlier to stay longer." : `The room is booked from ${roomAfter}. The times marked “free” still have it.`}
+      />
+    ) : (
+      <Perk
+        title={`${hoursWord(bonusPossible)}, ${formatTimeRange12(endTimeFromStart(selectedStart, hours), endTimeFromStart(selectedStart, hours + bonusPossible))}`}
+        note={
+          bonusPossible < bonusEarned
+            ? `${tier?.name}. You have ${bonusEarned}, but ${roomAfter === "midnight" ? "we close at midnight" : `the room is booked from ${roomAfter}`}.`
+            : `${tier?.name}: 1 free for every ${bonusEvery} hours you book.`
+        }
+        checked={wantsBonus}
+        onChange={setWantsBonus}
+      />
+    );
+
+  const monthName = date ? new Intl.DateTimeFormat("en-IN", { month: "long" }).format(new Date(`${date}T12:00:00`)) : "";
+
+  const ticketClass = "flex min-h-[4.25rem] w-full items-stretch overflow-hidden rounded-2xl border text-left transition-colors duration-300";
+  const stubClass =
+    "text-figure flex w-[5.25rem] shrink-0 items-center justify-center border-r border-dashed text-[1.375rem] leading-none";
+
+  const rewards = rescheduleTarget ? null : (
+    <Question
+      labelId={ids.rewards}
+      label="Rewards"
+      aside={price.saved > 0 ? `−${inr(price.saved)}` : user ? undefined : "Optional"}
+      rowRef={rewardsRowRef}
+      note={wallet.length + claimable.length > 1 ? "One coupon a booking, on top of your member discount." : undefined}
+    >
+      <div role="group" aria-labelledby={ids.rewards} className="flex flex-col gap-2">
+        {bonusPerk}
+
+        {tier?.monthly_hours && date ? (
+          monthlyFree ? (
+            <Perk
+              title={`${monthName}’s free hour`}
+              note={`Takes ${inr(ps5Rate)} off, for ${count(players, "player")}. Yours once a month.`}
+              checked={wantsMonthly}
+              onChange={setWantsMonthly}
+            />
           ) : (
+            <Perk title={`${monthName}’s free hour is used`} note="You get another with the new month." />
+          )
+        ) : null}
+
+        {wallet.map(({ coupon: c, expires }) => {
+          const on = coupon?.source === c.source && coupon.id === c.id;
+          return (
+            <button
+              key={`${c.source}-${c.id}`}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setCoupon(on ? null : c)}
+              className={cn(
+                ticketClass,
+                "outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                on ? "border-lamp/50 bg-lamp/[0.08]" : "border-hairline-strong hover:border-fg/40 hover:bg-fg/[0.03]",
+              )}
+            >
+              <span className={cn(stubClass, on ? "border-lamp/40 text-lamp" : "border-hairline-strong text-fg")}>{stubOf(c.off)}</span>
+              <span className="flex min-w-0 flex-1 items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                <span className="min-w-0">
+                  <span className="block text-[0.9375rem] text-fg">{c.source === "promo" ? `Promo code ${c.label}` : c.label}</span>
+                  <span className={cn("mt-0.5 block text-[0.8125rem] leading-snug", on && price.couponProblem ? "text-danger" : "text-fg-subtle")}>
+                    {on
+                      ? price.couponProblem || `Taking ${inr(price.couponDiscount)} off this booking.`
+                      : expires
+                        ? `Use by ${formatDateLabel(expires.slice(0, 10))}`
+                        : "Tap to use it here"}
+                  </span>
+                </span>
+                {c.source === "promo" ? (
+                  <X aria-label="Remove" className="size-4 shrink-0 text-fg-muted" />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "grid size-6 shrink-0 place-items-center rounded-full border transition-colors duration-300",
+                      on ? "border-transparent bg-lamp text-canvas" : "border-hairline-strong text-transparent",
+                    )}
+                  >
+                    <Check className="size-3.5" strokeWidth={3} />
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+
+        {claimable.map((r) => {
+          const off = rewardOff(r);
+          return off ? (
+            <div key={r.id} className={cn(ticketClass, "border-dashed border-hairline-strong")}>
+              <span className={cn(stubClass, "border-hairline-strong text-fg-muted")}>{stubOf(off)}</span>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3.5 sm:px-5">
+                <div className="min-w-0">
+                  <p className="text-[0.9375rem] text-fg">{r.label}</p>
+                  <p className="mt-0.5 text-[0.8125rem] leading-snug text-fg-subtle tnum">
+                    {r.cost} of your {(user?.loyalty_points ?? 0).toLocaleString("en-IN")} points
+                  </p>
+                </div>
+                <Button type="button" variant="secondary" size="sm" disabled={Boolean(claiming)} onClick={() => void handleClaim(r)}>
+                  {claiming === r.id ? <Loader2 className="animate-spin" /> : null}
+                  Claim and use
+                </Button>
+              </div>
+            </div>
+          ) : null;
+        })}
+
+        {coupon?.source === "promo" ? null : promoOpen ? (
+          <Field label="Promo code" htmlFor="booking-promo" hint={promoStatus || undefined}>
             <div className="flex gap-2">
               <Input
                 id="booking-promo"
@@ -664,49 +856,33 @@ export function BookingStudio({
                 autoComplete="off"
                 className="tracking-[0.04em] uppercase"
               />
-              <Button
-                type="button"
-                variant="secondary"
-                className="h-11 rounded-xl"
-                onClick={() => void handleApplyPromo()}
-              >
+              <Button type="button" variant="secondary" className="h-11 rounded-xl" onClick={() => void handleApplyPromo()}>
                 Apply
               </Button>
             </div>
-          )}
-        </Field>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setPromoOpen(true)}
-          className="link-line self-start text-[0.875rem] text-fg-muted transition-colors hover:text-fg"
-        >
-          Add a promo code
-        </button>
-      )}
-
-      {openCoupons.length > 0 && (
-        <Field
-          label="Referral coupon"
-          htmlFor="booking-coupon"
-          hint={appliedPromo ? "Choosing a coupon removes the promo code." : undefined}
-        >
-          <NativeSelect
-            id="booking-coupon"
-            value={couponId}
-            onChange={(e) => void handleCouponChange(e.target.value)}
+          </Field>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setPromoOpen(true)}
+            className="link-line mt-1 min-h-9 self-start text-[0.875rem] text-fg-muted transition-colors hover:text-fg"
           >
-            <option value="">No coupon</option>
-            {openCoupons.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label} (−{inr(c.amount)})
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-      )}
-    </div>
-  ) : null;
+            Add a promo code
+          </button>
+        )}
+
+        {user ? null : (
+          <p className="text-[0.8125rem] leading-relaxed text-fg-subtle">
+            A member?{" "}
+            <button type="button" onClick={() => openAuth()} className="link-line text-fg-muted hover:text-fg">
+              Sign in
+            </button>{" "}
+            to use your discount, free hours and coupons.
+          </p>
+        )}
+      </div>
+    </Question>
+  );
 
   const summary = (
     <div className="panel flex flex-col rounded-[1.75rem] p-6 md:p-8">
@@ -720,20 +896,30 @@ export function BookingStudio({
         {rescheduleTarget ? (
           <>
             <Row label="Booking" value={rescheduleTarget.session_type || rescheduleTarget.hardware_name} />
-            <Row label="Length" value={formatDurationLabel(durationMinutes)} />
+            <Row label="Length" value={formatDurationLabel(heldMinutes)} />
+            {bonus > 0 && <Row label="Free with your tier" value={formatDurationLabel(bonus * 60)} tone="accent" />}
           </>
         ) : (
           <>
             <Row label={`PS5 for ${count(players, "player")}, ${formatDurationLabel(durationMinutes)}`} value={inr(ps5Amount)} />
             <Row label={vrTurns ? `VR, ${vrLabel}` : "VR"} value={vrTurns ? inr(vrAmount) : "None"} tone={vrTurns ? "default" : "muted"} />
-            {tierDiscount > 0 && (
-              <Row label={`${user?.membership_tier} discount`} value={`−${inr(tierDiscount)}`} tone="accent" />
+            {bonus > 0 && <Row label={`${count(bonus, "more hour")}, ${tier?.name}`} value="Free" tone="accent" />}
+            {price.monthlyDiscount > 0 && (
+              <Row label={`${monthName}’s free hour`} value={`−${inr(price.monthlyDiscount)}`} tone="accent" />
             )}
-            {promoDiscount > 0 && (
-              <Row label={`Promo ${appliedPromo?.code}`} value={`−${inr(promoDiscount)}`} tone="accent" />
+            {price.tierDiscount > 0 && (
+              <Row
+                label={`${tier?.name}, ${Math.round((tier?.discount ?? 0) * 100)}% off`}
+                value={`−${inr(price.tierDiscount)}`}
+                tone="accent"
+              />
             )}
-            {couponDiscount > 0 && (
-              <Row label="Referral coupon" value={`−${inr(couponDiscount)}`} tone="accent" />
+            {coupon && price.couponDiscount > 0 && (
+              <Row
+                label={coupon.source === "promo" ? `Promo ${coupon.label}` : coupon.label}
+                value={`−${inr(price.couponDiscount)}`}
+                tone="accent"
+              />
             )}
           </>
         )}
@@ -747,11 +933,11 @@ export function BookingStudio({
       </div>
       <p className="mt-3 text-[0.8125rem] leading-relaxed text-fg-subtle">
         {rescheduleTarget
-          ? "Only the date and time change."
+          ? bonusEarned > 0
+            ? "Your free hour depends on what follows at the new time."
+            : "Only the date and time change."
           : `Nothing is charged online. You earn ${xpEarned} XP after your visit.`}
       </p>
-
-      {discounts ? <div className="mt-8">{discounts}</div> : null}
 
       {/* From lg up the one button lives here; below that it sits in the bar at the bottom. */}
       <div className="mt-9 hidden flex-col gap-4 lg:flex">
@@ -826,7 +1012,11 @@ export function BookingStudio({
                   labelId={ids.hours}
                   label="Hours"
                   aside={formatDurationLabel(durationMinutes)}
-                  note={"Open 4\u00a0pm to midnight, so the last start is 11\u00a0pm."}
+                  note={
+                    bonusEvery
+                      ? `${tier?.name}: for every ${bonusEvery} hours you book, the next one is free if the room is.`
+                      : "Open 4\u00a0pm to midnight, so the last start is 11\u00a0pm."
+                  }
                 >
                   <Track
                     name="booking-hours"
@@ -930,6 +1120,7 @@ export function BookingStudio({
                 <div role="group" aria-labelledby={ids.time} className="grid grid-cols-4 gap-2">
                   {slots.map((slot) => {
                     const selected = selectedStart === slot.time;
+                    const free = wantsBonus && slot.open ? bonusHoursFor(bonusEvery, hours, slot.free_after ?? 0) : 0;
                     if (slot.open) {
                       return (
                         <button
@@ -937,7 +1128,7 @@ export function BookingStudio({
                           type="button"
                           data-start
                           aria-pressed={selected}
-                          aria-label={`${formatTime12(slot.time)} to ${until(slot.time, durationMinutes)}`}
+                          aria-label={`${formatTime12(slot.time)} to ${until(slot.time, durationMinutes)}${free ? `, and ${hoursWord(free)} after` : ""}`}
                           onClick={() => {
                             setSelectedStart(slot.time);
                             setWaitlistTime("");
@@ -952,8 +1143,13 @@ export function BookingStudio({
                           )}
                         >
                           <span className="text-[0.9375rem]">{formatTime12(slot.time)}</span>
-                          <span className={cn("text-[0.6875rem]", selected ? "text-canvas/70" : "text-fg-subtle")}>
-                            to {until(slot.time, durationMinutes)}
+                          <span
+                            className={cn(
+                              "text-[0.6875rem]",
+                              selected ? "text-canvas/70" : free ? "text-lamp-soft" : "text-fg-subtle",
+                            )}
+                          >
+                            {free ? `+${free} h free` : `to ${until(slot.time, durationMinutes)}`}
                           </span>
                         </button>
                       );
@@ -1002,6 +1198,8 @@ export function BookingStudio({
                   )}
                 </div>
               )}
+
+              {rescheduleTarget && bonusPerk ? <div className="mt-5">{bonusPerk}</div> : null}
             </Question>
 
             {!rescheduleTarget && (
@@ -1024,6 +1222,8 @@ export function BookingStudio({
                 />
               </Question>
             )}
+
+            {rewards}
           </div>
         </div>
 

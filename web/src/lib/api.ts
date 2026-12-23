@@ -27,6 +27,10 @@ export type ApiTier = {
   min: number;
   /** Fraction, e.g. 0.05 for 5 %. */
   discount: number;
+  /** One free hour after every this many booked, 0 for none. Absent from an older API. */
+  bonus_every?: number;
+  /** Hours that cost nothing each calendar month. */
+  monthly_hours?: number;
   next: string | null;
   target: number | null;
   perks: string[];
@@ -47,11 +51,21 @@ export type ApiBooking = {
   vr_amount?: number;
   booking_date: string;
   start_time: string;
+  /** How long the room is held, free hours included. */
   duration_hours: number;
+  /** How many of those hours, at the end, are the tier's free ones. */
+  bonus_hours?: number;
   status: string;
   channel: string;
   subtotal: number;
   discount_applied: number;
+  tier_discount?: number;
+  monthly_hour?: number;
+  monthly_discount?: number;
+  voucher_id?: string | null;
+  voucher_discount?: number;
+  referral_coupon_id?: string | null;
+  referral_discount?: number;
   promo_code: string | null;
   promo_discount: number;
   final_amount: number;
@@ -60,8 +74,14 @@ export type ApiBooking = {
   created_at: string;
 };
 
+/** A credit takes `value` rupees off a booking, an hour makes `value` hours of it
+ *  free, and anything else is handed over at the desk. */
+export type RewardKind = "credit" | "hour" | "desk";
+
 export type ApiReward = {
   id: string;
+  kind?: RewardKind;
+  value?: number;
   label: string;
   cost: number;
   details: string;
@@ -74,7 +94,11 @@ export type ApiVoucher = {
   reward_id: string;
   label: string;
   cost: number;
-  status: "Open" | "Used" | "Expired";
+  kind?: RewardKind;
+  value?: number;
+  /** The booking it is on, while Reserved and once Used. */
+  booking_id?: string | null;
+  status: "Open" | "Reserved" | "Used" | "Expired";
   code: string;
   expires_at: string;
   used_at: string | null;
@@ -167,6 +191,8 @@ export type ApiMePayload = {
   promotions: ApiPromotion[];
   referrals: ApiReferralSummary;
   coupons: ApiCoupon[];
+  /** Months (YYYY-MM) whose free hour is already on a booking. */
+  monthly_hours_used?: string[];
   waitlist: ApiWaitlistEntry[];
   notifications: ApiMemberNotification[];
 };
@@ -185,6 +211,8 @@ export type AvailabilitySlot = {
   time: string;
   /** 1 when the room is free for the whole requested window. */
   open: number;
+  /** Whole hours the room stays free after a session from here. */
+  free_after?: number;
   capacity: number;
   reason: string;
 };

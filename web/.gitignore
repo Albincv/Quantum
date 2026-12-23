@@ -42,3 +42,7 @@ next-env.d.ts
 
 # cloudflare
 /.wrangler/
+
+# poster originals (the resized copies in src/assets/games/posters are kept)
+/posters/*
+!/posters/README.md

@@ -27,7 +27,7 @@
    (selection, links, information). Everything that floats over the page
    (booking, account, dialogs) and the other pages live in the night.
 
-     dusk      #1d2645  the hero's sky                         fg on it 13.0:1
+     dusk      #0e1430  the hero's sky                         fg on it 16:1
      ink       #10151c  dark cards and photo frames
      night     #06080f  the canvas after dark                 fg on it 17.3:1
      star      #edf0f5  type and particles at night
@@ -237,7 +237,7 @@
 .tone-dusk,
 :root:has([data-sky="hero"]) .follow-tone,
 :root[data-tone="dusk"] .follow-tone {
-  --color-canvas: var(--sky, #1d2645);
+  --color-canvas: var(--sky, #0e1430);
   --color-fg-muted: #b9c1d1;
   --color-fg-subtle: #9ea7ba;
   --color-hairline: rgb(237 240 245 / 0.12);
@@ -271,10 +271,10 @@
    a warm glow along the horizon and round the sun. Keep these in step
    with SKY.hero in components/evening/state.ts. */
 :root:has([data-sky="hero"]) {
-  --sky: #1d2645;
-  --horizon: rgb(214 118 96 / 0.26);
-  --zenith: rgb(104 132 220 / 0.3);
-  --sun: rgb(255 128 92 / 0.3);
+  --sky: #0e1430;
+  --horizon: rgb(226 96 62 / 0.2);
+  --zenith: rgb(78 108 206 / 0.22);
+  --sun: rgb(255 98 58 / 0.27);
 }
 
 /* ------------------------------------------------------------------ base */
@@ -492,7 +492,11 @@
 /* A card on the night: a hairline and a faint light from above. */
 @utility panel {
   border: 1px solid var(--color-hairline);
-  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.045), rgb(255 255 255 / 0.012));
+  background-color: rgb(9 11 18 / 0.6);
+  background-image: linear-gradient(165deg, rgb(255 255 255 / 0.06), rgb(255 255 255 / 0.012) 46%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    0 30px 60px -44px rgb(0 0 0 / 0.95);
 }
 
 /* Frosted panel, only for what floats over the page. Colours come from
@@ -525,33 +529,58 @@
   }
 }
 
-/* The booking action, everywhere: a lamp-amber pill with ink type (10.9:1). */
+/* The lamp's amber as polished metal: lit from above, deeper at the foot. */
+@utility lamp-metal {
+  background-color: var(--color-lamp);
+  background-image: linear-gradient(180deg, #ffd08d, #ffb65f 38%, #f8a13e 74%, #ffb25a);
+}
+
+/* The booking action, everywhere: a lamp-amber pill with ink type (at least
+   9:1). A light runs across it as you point at it. */
 @utility btn-lamp {
   position: relative;
   isolation: isolate;
-  background-color: var(--color-lamp);
+  @apply lamp-metal;
   color: var(--color-on-lamp);
   font-weight: 600;
   font-stretch: 108%;
   box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55),
+    inset 0 -1px 0 rgb(120 60 10 / 0.35),
     0 0 0 0 rgb(var(--lamp-rgb) / 0),
-    0 14px 34px -16px rgb(var(--lamp-rgb) / 0.95);
+    0 16px 30px -18px rgb(var(--lamp-rgb) / 0.8);
   transition:
-    background-color 0.3s ease,
     box-shadow 0.5s var(--ease-out-expo),
     transform 0.5s var(--ease-out-expo);
 
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: linear-gradient(105deg, transparent 42%, rgb(255 255 255 / 0.6) 50%, transparent 58%) 130% 0 / 260% 100% no-repeat;
+  }
+
   &:hover {
-    background-color: #ffbf73;
     box-shadow:
-      0 0 0 6px rgb(var(--lamp-rgb) / 0.16),
-      0 18px 44px -16px rgb(var(--lamp-rgb) / 1);
+      inset 0 1px 0 rgb(255 255 255 / 0.65),
+      inset 0 -1px 0 rgb(120 60 10 / 0.35),
+      0 0 0 5px rgb(var(--lamp-rgb) / 0.14),
+      0 20px 38px -18px rgb(var(--lamp-rgb) / 0.95);
+  }
+
+  @media (hover: hover) {
+    &:hover::before {
+      background-position: -30% 0;
+      transition: background-position 0.9s var(--ease-out-expo);
+    }
   }
 
   /* Pressed: it gives under the thumb, then springs back. */
   &:active {
     transform: scale(0.97);
-    transition-duration: 0.3s, 0.5s, 0.12s;
+    transition-duration: 0.5s, 0.12s;
   }
 
   &:disabled {
@@ -647,6 +676,16 @@
     transition: opacity 0.6s ease;
   }
 
+  /* Fine grain over it, which keeps the dark gradients from showing bands
+     (scripts/render-grain.mjs). */
+  .sky-horizon::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: url("../assets/grain.webp");
+    opacity: 0.018;
+  }
+
   /* On a tall screen the room sits high, and the sun with it. */
   @media (max-aspect-ratio: 85/100) {
     .sky-horizon {
@@ -697,6 +736,42 @@
       -webkit-backdrop-filter: blur(12px);
       backdrop-filter: blur(12px);
     }
+  }
+
+  /* The home page's panels, cut from the same stock as the passes: near
+     black, lit from the top left, with a metal edge. */
+  .plate {
+    position: relative;
+    isolation: isolate;
+    background:
+      radial-gradient(90% 60% at 8% 0%, rgb(150 172 230 / 0.1), transparent 70%),
+      linear-gradient(170deg, #11141d, #0a0c13 46%, #08090f);
+    box-shadow:
+      0 60px 90px -60px rgb(0 0 0 / 1),
+      inset 0 1px 24px rgb(255 255 255 / 0.018);
+  }
+
+  /* The metal edge by itself, for a panel with its own ground. It needs a
+     positioned element. */
+  .plate::before,
+  .metal-edge::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: 1.25px;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(
+      135deg,
+      rgb(255 255 255 / 0.36),
+      rgb(255 255 255 / 0.07) 28%,
+      rgb(255 255 255 / 0.05) 66%,
+      rgb(var(--lamp-rgb) / 0.5)
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
   }
 
   /* The room turns under a finger or a drag (see evening.tsx): sideways
@@ -1001,46 +1076,136 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    background: radial-gradient(45% 42% at 74% 52%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 72%);
+    background: radial-gradient(45% 42% at 74% 52%, color-mix(in srgb, var(--accent) 15%, transparent), transparent 72%);
   }
 
   @media (max-aspect-ratio: 85/100) {
     .games-light::before {
-      background: radial-gradient(75% 38% at 50% 48%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 72%);
+      background: radial-gradient(75% 38% at 50% 48%, color-mix(in srgb, var(--accent) 15%, transparent), transparent 72%);
     }
   }
 
-  /* A game's card: a tinted window onto its sign in the particles behind.
+  /* A game's card: a picture with the title at its foot (home/game-art.tsx).
      Placed by depth before the script takes over (games.tsx, POSES). */
   .deck-card {
     position: absolute;
     inset: 0;
     transform-origin: 50% 90%;
-    background:
-      radial-gradient(120% 65% at 100% 0%, color-mix(in srgb, var(--card-accent) 26%, transparent), transparent 62%),
-      linear-gradient(165deg, color-mix(in srgb, var(--card-accent) 12%, rgb(12 16 28 / 0.58)) 0%, rgb(7 9 16 / 0.7) 100%);
-    box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.12),
-      inset 0 1px 0 rgb(255 255 255 / 0.18),
-      0 40px 70px -36px rgb(0 0 0 / 0.95);
     -webkit-tap-highlight-color: transparent;
   }
 
-  @media (min-width: 48rem) {
-    .deck-card {
-      -webkit-backdrop-filter: blur(6px);
-      backdrop-filter: blur(6px);
-    }
+  /* The card itself, which leans inside its place in the deck. */
+  .deck-face {
+    position: absolute;
+    inset: 0;
+    display: block;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: inherit;
+    background: #07080c;
+    box-shadow:
+      0 44px 70px -34px rgb(0 0 0 / 0.95),
+      0 0 0 1px rgb(0 0 0 / 0.5);
   }
 
-  /* Only the front card says anything: the ones behind are panes of colour
-     peeking out, so no words show through the glass. */
-  .deck-card > * {
+  .deck-card[data-front] .deck-face {
+    transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    will-change: transform;
+    box-shadow:
+      0 50px 80px -34px rgb(0 0 0 / 0.95),
+      0 30px 90px -34px color-mix(in srgb, var(--card-accent) 42%, transparent);
+  }
+
+  /* The ones behind stand in the front card's shade. */
+  .deck-face::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #05060b;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.6s var(--ease-out-expo);
+  }
+
+  .deck-card[data-depth="1"] .deck-face::after {
+    opacity: 0.22;
+  }
+
+  .deck-card[data-depth="2"] .deck-face::after {
+    opacity: 0.5;
+  }
+
+  .deck-words {
+    position: absolute;
+    inset: 0;
+    container-type: inline-size;
+    padding: 7%;
     transition: opacity 0.45s ease;
   }
 
-  .deck-card:not([data-front]) > * {
+  .deck-card:not([data-front]) .deck-words {
     opacity: 0;
+  }
+
+  .deck-genre {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #edf0f5;
+    text-shadow: 0 1px 10px rgb(0 0 0 / 0.9);
+  }
+
+  .game-art {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    overflow: hidden;
+    background: center / cover no-repeat;
+    pointer-events: none;
+  }
+
+  /* The light that crosses a card as it leans, in the game's own colour. */
+  .game-ray {
+    position: absolute;
+    inset: -60%;
+    background: radial-gradient(
+      24% 22% at 50% 44%,
+      color-mix(in srgb, var(--card-accent) 34%, white),
+      color-mix(in srgb, var(--card-accent) 45%, transparent) 52%,
+      transparent
+    );
+    transform: translate(calc(var(--lx, 0) * 17%), calc(var(--ly, 0) * 14%));
+    will-change: transform;
+  }
+
+  .game-gloss {
+    position: absolute;
+    inset: -20% -60%;
+    background: linear-gradient(112deg, transparent 38%, rgb(255 255 255 / 0.06) 48%, rgb(255 255 255 / 0.022) 55%, transparent 64%);
+    transform: translateX(calc(-10% + var(--lx, 0) * 26%));
+  }
+
+  .game-edge {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: 1.25px;
+    border-radius: inherit;
+    background: linear-gradient(
+      140deg,
+      rgb(255 255 255 / 0.42),
+      rgb(255 255 255 / 0.08) 32%,
+      rgb(255 255 255 / 0.05) 62%,
+      color-mix(in srgb, var(--card-accent) 75%, transparent)
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+
+  .deck-card:not([data-front]) .game-ray,
+  .deck-card:not([data-front]) .game-gloss {
+    transform: none;
   }
 
   .deck-card[data-depth="0"] {
@@ -1049,50 +1214,65 @@
 
   .deck-card[data-depth="1"] {
     z-index: 30;
-    transform: translate(8%, 6px) rotate(4deg) scale(0.93);
-    opacity: 0.75;
+    transform: translate(12%, 4px) rotate(5deg) scale(0.93);
   }
 
   .deck-card[data-depth="2"] {
     z-index: 20;
-    transform: translate(15%, 12px) rotate(8deg) scale(0.86);
-    opacity: 0.4;
+    transform: translate(23%, 12px) rotate(10deg) scale(0.86);
   }
 
   .deck-card[data-depth="far"] {
     z-index: 0;
-    transform: translate(18%, 16px) rotate(10deg) scale(0.8);
+    transform: translate(28%, 20px) rotate(13deg) scale(0.8);
     opacity: 0;
     visibility: hidden;
   }
 
+  /* A poster's title: each line set to the card's width (home/game-title.tsx),
+     in the light of its picture. Capitals only, so the lines can sit close. */
   .deck-title {
     font-family: var(--font-heading);
-    font-size: clamp(1.875rem, 1.2rem + 2.6vw, 2.625rem);
-    line-height: 0.92;
+    line-height: 0.78;
+    background: var(--ink, linear-gradient(#fff, #fff));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .deck-title > span + span {
+    margin-top: 2cqi;
+  }
+
+  .deck-title-slant {
+    transform: skewX(-9deg);
+    transform-origin: 0 100%;
+  }
+
+  .deck-title-plain {
+    font-size: 13cqi;
+    line-height: 0.95;
     letter-spacing: -0.045em;
-    font-weight: 300;
-    font-stretch: 122%;
     text-wrap: balance;
   }
 
+  @media (forced-colors: active) {
+    .deck-title {
+      color: CanvasText;
+    }
+  }
+
+  /* Under the words on someone else's picture, enough dark to read them. */
+  .game-art[data-poster]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 26%;
+    background: linear-gradient(transparent, rgb(5 6 11 / 0.88));
+  }
+
   .deck-card[data-front] .deck-title {
-    animation: stretch-in 1.2s var(--ease-out-expo) both;
-  }
-
-  /* The game's sign in line, drawn in as its card comes to the front. */
-  .deck-sign path {
-    fill: none;
-    stroke: var(--card-accent);
-    stroke-width: 0.075;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    stroke-dasharray: 1 2;
-    stroke-dashoffset: 0;
-  }
-
-  .deck-card[data-front] .deck-sign path {
-    animation: sign-draw 1.4s var(--ease-out-expo) 0.15s both;
+    animation: poster-title 1s var(--ease-out-expo) both;
   }
 
   .deck-tap {
@@ -1134,8 +1314,11 @@
     font-stretch: 112%;
     font-variant-numeric: tabular-nums;
     color: var(--color-lamp-soft);
-    background: rgb(var(--lamp-rgb) / 0.08);
-    box-shadow: inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.4);
+    background: linear-gradient(180deg, rgb(var(--lamp-rgb) / 0.2), rgb(var(--lamp-rgb) / 0.05)) rgb(12 11 14 / 0.82);
+    box-shadow:
+      inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.4),
+      inset 0 1px 0 rgb(255 226 178 / 0.4),
+      0 10px 18px -10px rgb(0 0 0 / 0.95);
     outline: none;
     transition:
       background-color 0.35s ease,
@@ -1155,14 +1338,16 @@
 
   @media (hover: hover) {
     button.dial-hour:not([data-lit]):hover {
-      background: rgb(var(--lamp-rgb) / 0.2);
+      background: linear-gradient(180deg, rgb(var(--lamp-rgb) / 0.4), rgb(var(--lamp-rgb) / 0.16)) rgb(12 11 14 / 0.82);
     }
   }
 
   .dial-hour[data-lit] {
+    @apply lamp-metal;
     color: var(--color-on-lamp);
-    background: var(--color-lamp);
-    box-shadow: 0 0 22px -4px rgb(var(--lamp-rgb) / 0.9);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.55),
+      0 0 22px -4px rgb(var(--lamp-rgb) / 0.9);
   }
 
   .dial-hour[data-start] {
@@ -1202,8 +1387,11 @@
     height: 3rem;
     border-radius: 1rem;
     color: var(--color-fg-subtle);
-    background: rgb(var(--star-rgb) / 0.04);
-    box-shadow: inset 0 0 0 1px var(--color-hairline-strong);
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.018)) rgb(10 12 20 / 0.7);
+    box-shadow:
+      inset 0 0 0 1px var(--color-hairline),
+      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      0 8px 14px -10px rgb(0 0 0 / 0.9);
     cursor: pointer;
     transition:
       color 0.35s ease,
@@ -1215,14 +1403,19 @@
 
   .token[data-lit] {
     color: var(--color-lamp);
-    background: rgb(var(--lamp-rgb) / 0.1);
-    box-shadow: inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.45);
+    background: linear-gradient(180deg, rgb(var(--lamp-rgb) / 0.2), rgb(var(--lamp-rgb) / 0.07)) rgb(10 12 20 / 0.7);
+    box-shadow:
+      inset 0 0 0 1px rgb(var(--lamp-rgb) / 0.4),
+      inset 0 1px 0 rgb(255 226 178 / 0.35);
   }
 
   .token[data-on] {
+    @apply lamp-metal;
     color: var(--color-on-lamp);
-    background: var(--color-lamp);
-    box-shadow: 0 0 20px -5px rgb(var(--lamp-rgb) / 0.85);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.55),
+      inset 0 -1px 0 rgb(120 60 10 / 0.35),
+      0 10px 22px -12px rgb(var(--lamp-rgb) / 0.9);
   }
 
   .token:has(:focus-visible) {
@@ -1241,13 +1434,13 @@
     }
   }
 
-  /* The member pass on the home page, in 3D: two faces back to back. It
-     scales as one object with its stage (an @container): on a 21rem card an
-     em is 16px and the spacing unit 4px, as on the account page, so a small
-     phone shows the same card, smaller, rather than one that overflows. */
+  /* The member pass (account/membership-card.tsx), in 3D: two faces back to
+     back. It scales as one object with its holder (an @container): on a 21rem
+     card an em is 16px and the spacing unit 4px, so the menu, the account page
+     and the home page all show the same card, larger or smaller. */
   .pass-3d {
     --pass-em: calc(100cqi / 21);
-    --pass-radius: calc(var(--pass-em) * 1.5);
+    --pass-radius: calc(var(--pass-em) * 1.25);
     --spacing: calc(var(--pass-em) / 4);
     --radius-xl: calc(var(--pass-em) * 1.25);
     --radius-2xl: calc(var(--pass-em) * 1.75);
@@ -1261,86 +1454,222 @@
   .pass-back {
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: var(--pass-radius);
+    color: var(--pass-ink);
+    /* The page's own night. */
+    background: var(--color-canvas);
+  }
+
+  .pass-front {
+    position: relative;
+    aspect-ratio: 1.586;
   }
 
   .pass-back {
     position: absolute;
     inset: 0;
-    isolation: isolate;
-    overflow: hidden;
-    border-radius: var(--pass-radius, 1.5rem);
-    color: #edf0f5;
-    background: linear-gradient(210deg, #141c33 0%, #0b1020 48%, #06080f 100%);
-    box-shadow:
-      0 50px 90px -40px rgb(0 0 0 / 0.9),
-      inset 0 0 0 1px rgb(255 255 255 / 0.1),
-      inset 0 1px 0 rgb(255 255 255 / 0.16);
     transform: rotateY(180deg);
   }
 
-  .pass-3d .pass-sheen {
-    transition: opacity 0.8s ease;
+  /* Each tier's pass: its foil, its ink and the light it throws. */
+  [data-pass] {
+    --pass-ink: #dfe2e8;
+    --pass-soft: #aeb3bf;
+    --pass-foil: linear-gradient(105deg, #8b909b, #dfe2e8 42%, #90949f 78%, #b9bdc7);
+    --pass-line: linear-gradient(125deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.05) 34%, rgb(255 255 255 / 0.04) 64%, rgb(255 255 255 / 0.16));
+    --pass-glow: rgb(0 0 0 / 0);
+    --pass-tile: #e9eaee;
   }
 
-  /* A Rookie's pass is matte: the sheen all but gone. */
-  .pass-3d[data-skin="rookie"] .pass-sheen {
-    opacity: 0.4;
+  [data-pass="gamer"] {
+    --pass-ink: #f7efec;
+    --pass-soft: #ff9c78;
+    --pass-foil: linear-gradient(105deg, #ff7a4d, #ffd9c7 42%, #ff6a3a 76%, #ffa07c);
+    --pass-line: linear-gradient(125deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.05) 34%, rgb(255 92 48 / 0.35) 66%, rgb(255 120 78 / 0.95));
+    --pass-glow: rgb(255 78 34 / 0.3);
+    --pass-tile: #fbeee8;
   }
 
-  /* Each tier's dress, over the card and under its words; one shows. */
-  .pass-skin {
+  [data-pass="elite"] {
+    --pass-ink: #eaf1ff;
+    --pass-soft: #a9c4f7;
+    --pass-foil: linear-gradient(105deg, #86a6e2, #f4f8ff 42%, #88a8e4 76%, #cfe0ff);
+    --pass-line: linear-gradient(125deg, rgb(214 229 255 / 0.85), rgb(120 156 230 / 0.22) 34%, rgb(120 156 230 / 0.16) 64%, rgb(190 212 255 / 0.65));
+    --pass-glow: rgb(66 116 255 / 0.3);
+    --pass-tile: #ebf1fd;
+  }
+
+  [data-pass="legend"] {
+    --pass-ink: #fdf0d2;
+    --pass-soft: #eac27a;
+    --pass-foil: linear-gradient(105deg, #b27a28, #ffeec6 40%, #dca64a 70%, #f8d894);
+    --pass-line: linear-gradient(125deg, #fff0c9, #a87328 30%, #6d4817 58%, #f3cf86 88%, #b98436);
+    --pass-glow: rgb(240 172 66 / 0.32);
+    --pass-tile: #f9efd8;
+  }
+
+  .pass-shadow {
+    box-shadow:
+      0 50px 90px -40px rgb(0 0 0 / 0.95),
+      0 34px 90px -34px var(--pass-glow);
+    transition: box-shadow 0.9s var(--ease-out-expo);
+  }
+
+  /* The QG mark and the tier's name, in the tier's foil. */
+  .pass-mark {
+    display: inline-block;
+    flex-shrink: 0;
+    background: var(--pass-foil);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='10 10 480 500'%3E%3Cpath d='M250 20 327 99H279L250 56 221 99H174ZM114 104 250 162 387 104 250 212ZM128 150 238 235V397L197 346V254L128 207 71 248V345L166 402 115 324H152L294 500 191 440 217 477 28 368V222ZM373 150 460 212 420 240 373 207 305 256V428L431 346V327H402L357 293H473V368L300 476 263 430V235Z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  .pass-tier {
+    background: var(--pass-foil);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  @media (forced-colors: active) {
+    .pass-tier {
+      color: CanvasText;
+    }
+  }
+
+  /* A pass's material (account/pass-art.tsx): its picture; lights that slide
+     behind masks cut to its surface; a gloss; and a metal edge. */
+  .pass-art {
     position: absolute;
     inset: 0;
     z-index: -5;
+    overflow: hidden;
     border-radius: inherit;
+    background: var(--color-canvas) center / cover no-repeat;
     pointer-events: none;
     opacity: 0;
-    transition: opacity 0.8s var(--ease-out-expo);
+    visibility: hidden;
+    /* The old material stays whole until the new one has come in over it. */
+    transition:
+      opacity 0s 0.7s,
+      visibility 0s 0.7s;
   }
 
-  .pass-skin[data-on] {
+  .pass-art[data-on] {
+    z-index: -4;
     opacity: 1;
+    visibility: visible;
+    transition:
+      opacity 0.7s ease,
+      visibility 0s;
   }
 
-  /* Gamer: an amber edge, and the lamp's glow rising from a corner. */
-  .pass-skin-gamer {
-    background:
-      radial-gradient(80% 75% at 0% 100%, rgb(var(--lamp-rgb) / 0.36), transparent 70%),
-      linear-gradient(150deg, transparent 50%, rgb(var(--lamp-rgb) / 0.12));
-    box-shadow:
-      inset 0 0 0 1.5px rgb(var(--lamp-rgb) / 0.6),
-      inset 0 0 28px rgb(var(--lamp-rgb) / 0.16);
+  /* The back: the same material with the light off, for words to read on. */
+  .pass-art-back::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, rgb(6 8 15 / 0.88), rgb(6 8 15 / 0.76));
   }
 
-  /* Elite: blue foil, finely lined, its shine sliding with the lean. */
-  .pass-skin-elite {
-    background:
-      linear-gradient(
-        115deg,
-        transparent calc(var(--sx, 30) * 1% - 28%),
-        rgb(var(--screen-rgb) / 0.42) calc(var(--sx, 30) * 1%),
-        transparent calc(var(--sx, 30) * 1% + 28%)
-      ),
-      repeating-linear-gradient(100deg, transparent 0 2px, rgb(var(--screen-rgb) / 0.1) 2px 3px),
-      radial-gradient(90% 85% at 100% 0%, rgb(var(--screen-rgb) / 0.34), transparent 70%);
-    box-shadow: inset 0 0 0 1.5px rgb(var(--screen-rgb) / 0.6);
-    mix-blend-mode: screen;
+  .pass-light {
+    position: absolute;
+    inset: 0;
+    mask-size: cover;
+    mask-position: center;
+    mask-repeat: no-repeat;
   }
 
-  /* Galaxy Legend: holographic, its colours turning with the lean. */
-  .pass-skin-legend {
-    background:
-      repeating-linear-gradient(120deg, transparent 0 5px, rgb(255 255 255 / 0.05) 5px 6px),
-      conic-gradient(
-        from calc(var(--sx, 30) * 2.4deg) at 65% 35%,
-        rgb(var(--lamp-rgb) / 0.42),
-        rgb(79 227 160 / 0.3),
-        rgb(var(--screen-rgb) / 0.42),
-        rgb(255 236 210 / 0.3),
-        rgb(var(--lamp-rgb) / 0.42)
-      );
-    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.4);
-    mix-blend-mode: screen;
+  .pass-ray {
+    position: absolute;
+    inset: -60%;
+    will-change: transform;
+  }
+
+  [data-art="rookie"] .pass-ray {
+    background: radial-gradient(26% 34% at 60% 44%, rgb(226 232 245 / 0.62), rgb(226 232 245 / 0.16) 55%, transparent);
+    transform: translate(calc(var(--lx, 0) * 16%), calc(var(--ly, 0) * 14%));
+  }
+
+  /* The window in the polished mark, crossing it as the card leans. */
+  [data-art="rookie"] [data-light="1"] .pass-ray {
+    background: linear-gradient(112deg, transparent 43%, rgb(196 210 240 / 0.34) 48%, rgb(196 210 240 / 0.12) 53%, transparent 56%, rgb(196 210 240 / 0.2) 58%, transparent 60%);
+    transform: translateX(calc(22% + var(--lx, 0) * 18%));
+  }
+
+  /* The two sets of chips take the light in turn. */
+  [data-art="gamer"] .pass-ray {
+    background: linear-gradient(108deg, transparent 34%, rgb(244 240 240 / 0.42) 50%, transparent 66%);
+    transform: translateX(calc(8% + var(--lx, 0) * 20%));
+  }
+
+  [data-art="gamer"] [data-light="1"] .pass-ray {
+    background: linear-gradient(74deg, transparent 34%, rgb(255 216 200 / 0.42) 50%, transparent 66%);
+    transform: translateX(calc(16% + var(--lx, 0) * -20%));
+  }
+
+  /* The sapphire: each light is the stone with the lamps moved, so facets
+     flash on one side of the lean and others on the other. */
+  [data-art="elite"] .pass-ray {
+    inset: 0;
+    background: linear-gradient(200deg, #f2f8ff, #8fc6ff 70%);
+    opacity: calc(0.06 + var(--lx, 0) * 1.2 + var(--ly, 0) * 0.35);
+    will-change: opacity;
+  }
+
+  [data-art="elite"] [data-light="1"] .pass-ray {
+    opacity: calc(0.06 - var(--lx, 0) * 1.2 - var(--ly, 0) * 0.35);
+  }
+
+  [data-art="legend"] .pass-ray {
+    background: radial-gradient(20% 30% at 59% 49%, rgb(255 244 214 / 1), rgb(255 214 132 / 0.42) 52%, transparent);
+    transform: translate(calc(var(--lx, 0) * 15%), calc(var(--ly, 0) * 12%));
+  }
+
+  /* The near dust floats: the whole picture moves, not the light in it. */
+  [data-art="legend"] [data-light="1"] {
+    inset: -5%;
+    will-change: transform;
+    transform: translate(calc(var(--lx, 0) * 2.6%), calc(var(--ly, 0) * 2.6%));
+  }
+
+  [data-art="legend"] [data-light="1"] .pass-ray {
+    inset: 0;
+    background: linear-gradient(100deg, rgb(255 226 164 / 0.5), rgb(255 240 210 / 0.95));
+    transform: none;
+  }
+
+  /* Lacquer: a window's soft reflection, on the two polished passes. */
+  .pass-gloss {
+    position: absolute;
+    inset: -20% -60%;
+    display: none;
+    background: linear-gradient(112deg, transparent 38%, rgb(214 226 255 / 0.036) 47%, rgb(214 226 255 / 0.014) 55%, transparent 64%);
+    transform: translateX(calc(-14% + var(--lx, 0) * 26%));
+    will-change: transform;
+  }
+
+  [data-art="elite"] .pass-gloss,
+  [data-art="legend"] .pass-gloss {
+    display: block;
+  }
+
+  .pass-art-back .pass-gloss {
+    display: none;
+  }
+
+  .pass-edge {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: 1.25px;
+    border-radius: inherit;
+    background: var(--pass-line);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
   }
 
   /* The tier rail: a dot per tier on a line; the marker rides the scroll
@@ -1486,24 +1815,6 @@
     text-align: center;
   }
 
-  /* The member pass: a sheen of lamp and screen light that follows the pointer. */
-  .pass-sheen {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    border-radius: inherit;
-    background:
-      radial-gradient(55% 75% at calc(var(--sx, 30) * 1%) calc(var(--sy, 0) * 1%), rgb(255 255 255 / 0.2), transparent 70%),
-      linear-gradient(
-        115deg,
-        transparent 20%,
-        rgb(var(--lamp-rgb) / 0.22) calc(var(--sx, 30) * 1% - 10%),
-        rgb(var(--screen-rgb) / 0.22) calc(var(--sx, 30) * 1% + 10%),
-        transparent 80%
-      );
-    mix-blend-mode: screen;
-  }
-
   /* The phone menu: the night comes down over the page. */
   .menu-sheet {
     transition:
@@ -1632,6 +1943,14 @@
   }
 }
 
+/* A poster's title rising into place as its card comes to the front. */
+@keyframes poster-title {
+  from {
+    opacity: 0;
+    translate: 0 0.9rem;
+  }
+}
+
 @keyframes stretch-in {
   from {
     opacity: 0;
@@ -1679,16 +1998,6 @@
   100% {
     transform: none;
     opacity: 0;
-  }
-}
-
-/* A sign's line drawn from its start (pathLength 1, dashes of 1 and 2). */
-@keyframes sign-draw {
-  from {
-    stroke-dashoffset: 1.01;
-  }
-  to {
-    stroke-dashoffset: 0;
   }
 }
 

@@ -144,7 +144,7 @@ export function SiteHeader() {
         open={menuOpen}
         onOpenChange={setMenuOpen}
         nav={NAV}
-        signedIn={Boolean(user)}
+        user={user}
         onAccount={() => (user ? openDrawer() : openAuth("login"))}
         onBook={() => openBooking()}
         returnFocus={menuButton}

@@ -1,7 +1,7 @@
 /**
  * The evening's particles: one point cloud, one draw call, behind the whole
  * home page. It reads `evening` (state.ts) every frame and morphs between the
- * sun over the water, the room seen from inside, the games' signs, tonight's
+ * sun over the water, the room seen from inside, the games' frame of light, tonight's
  * hours, the stars, the cup and the galaxy.
  *
  * Plain three.js, loaded on demand (see evening.tsx).
@@ -77,7 +77,7 @@ varying float vSign;
 varying float vFlash;
 varying float vEmber;
 
-// The games' sign as it re-forms, and the sun as it sets (both set at the
+// The games' frame as it re-forms, and the sun as it sets (both set at the
 // top of main).
 vec3 gSign;
 vec3 gSun;
@@ -439,7 +439,7 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
   const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 100);
   camera.position.set(0, 0, CAMERA_Z);
 
-  // The games' signs: built when first asked for, and kept.
+  // The games' frame, a cloud for each game: built when first asked for, and kept.
   const signs = new Map<number, Float32Array>();
   const signPoints = (i: number) => {
     const index = ((i % SIGNS.length) + SIGNS.length) % SIGNS.length;

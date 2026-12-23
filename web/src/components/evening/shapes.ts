@@ -568,9 +568,8 @@ function sorted(c: Cloud, key: (x: number, y: number, z: number) => number) {
 }
 
 /**
- * A game's sign (see home/signs.ts) as points: most of them along its lines,
- * a little thickness in depth so it turns like a lit sign, and the rest as a
- * thin dust round it. The same `seed` always gives the same points, and they
+ * The games' frame of light (see home/signs.ts) as points: a fine line, dust
+ * coming off it, thinner the further out, and the rest loose round it. The same `seed` always gives the same points, and they
  * are sorted like the other shapes, so one sign re-forms into the next.
  */
 export function signCloud(paths: readonly (readonly (readonly [number, number])[])[], count: number, seed: number) {
@@ -590,7 +589,7 @@ export function signCloud(paths: readonly (readonly (readonly [number, number])[
     }
   }
   const c: Cloud = { pos: [], tag: [] };
-  const onLines = reach.length ? Math.round(count * 0.86) : 0;
+  const onLines = reach.length ? Math.round(count * 0.62) : 0;
   for (let k = 0; k < count; k++) {
     if (k < onLines) {
       const at = r() * total;
@@ -605,8 +604,9 @@ export function signCloud(paths: readonly (readonly (readonly [number, number])[
       const length = reach[lo] - from;
       const t = (at - from) / length;
       const [x0, y0, x1, y1] = [ends[lo * 4], ends[lo * 4 + 1], ends[lo * 4 + 2], ends[lo * 4 + 3]];
-      const off = gauss(r) * 0.01;
-      push(c, x0 + (x1 - x0) * t - ((y1 - y0) / length) * off, y0 + (y1 - y0) * t + ((x1 - x0) / length) * off, gauss(r) * 0.035, -1);
+      // Two in five make the line; the others have come off it.
+      const off = r() < 0.42 ? gauss(r) * 0.004 : -Math.log(1 - r() * 0.98) * 0.045 * (r() < 0.75 ? -1 : 1);
+      push(c, x0 + (x1 - x0) * t - ((y1 - y0) / length) * off, y0 + (y1 - y0) * t + ((x1 - x0) / length) * off, gauss(r) * 0.03, -1);
     } else {
       push(c, (r() * 2 - 1) * 1.7, (r() * 2 - 1) * 1.6, (r() * 2 - 1) * 0.9, -1);
     }

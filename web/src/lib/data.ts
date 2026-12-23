@@ -78,29 +78,39 @@ export type Game = {
   slug: string;
   title: string;
   genre: string;
-  players: string;
+  /** How it is played on the room's one PS5, as its card says it. */
+  play: string;
+  /** The most who can play at the same time. */
+  maxPlayers: 1 | 2 | 4;
+  /** How many the booking starts with. */
   recommendedPlayers: number;
 };
 
 export const GAMES: Game[] = [
-  { slug: "fc26", title: "EA Sports FC 26", genre: "Football", players: "1–4", recommendedPlayers: 2 },
-  { slug: "mk1", title: "Mortal Kombat 1", genre: "Fighting", players: "1–2", recommendedPlayers: 2 },
-  { slug: "wwe2k26", title: "WWE 2K26", genre: "Fighting", players: "1–4", recommendedPlayers: 4 },
-  { slug: "gt7", title: "Gran Turismo 7", genre: "Racing", players: "1–2", recommendedPlayers: 2 },
-  { slug: "ufc5", title: "UFC 5", genre: "Fighting", players: "1–2", recommendedPlayers: 2 },
-  { slug: "gtav", title: "GTA V", genre: "Open world", players: "1–4", recommendedPlayers: 2 },
-  { slug: "gtavi", title: "GTA VI", genre: "Open world", players: "1–4", recommendedPlayers: 2 },
-  { slug: "spiderman2", title: "Marvel's Spider-Man 2", genre: "Action", players: "1", recommendedPlayers: 1 },
-  { slug: "sonicfrontiers", title: "Sonic Frontiers", genre: "Platform", players: "1", recommendedPlayers: 1 },
-  { slug: "motorfest", title: "The Crew Motorfest", genre: "Racing", players: "1", recommendedPlayers: 1 },
+  { slug: "fc26", title: "EA Sports FC 26", genre: "Football", play: "1–4 players", maxPlayers: 4, recommendedPlayers: 2 },
+  { slug: "mk1", title: "Mortal Kombat 1", genre: "Fighting", play: "1v1, 2 players", maxPlayers: 2, recommendedPlayers: 2 },
+  { slug: "wwe2k26", title: "WWE 2K26", genre: "Wrestling", play: "1–4 players", maxPlayers: 4, recommendedPlayers: 4 },
+  { slug: "gt7", title: "Gran Turismo 7", genre: "Racing", play: "1–4 players", maxPlayers: 4, recommendedPlayers: 2 },
+  { slug: "ufc5", title: "UFC 5", genre: "Fighting", play: "1v1, 2 players", maxPlayers: 2, recommendedPlayers: 2 },
+  { slug: "gtav", title: "GTA V", genre: "Open world", play: "1 player", maxPlayers: 1, recommendedPlayers: 1 },
+  { slug: "gtavi", title: "GTA VI", genre: "Open world", play: "1 player", maxPlayers: 1, recommendedPlayers: 1 },
+  { slug: "spiderman2", title: "Marvel's Spider-Man 2", genre: "Action", play: "1 player", maxPlayers: 1, recommendedPlayers: 1 },
+  { slug: "sonicfrontiers", title: "Sonic Frontiers", genre: "Platform", play: "1 player", maxPlayers: 1, recommendedPlayers: 1 },
+  { slug: "motorfest", title: "The Crew Motorfest", genre: "Racing", play: "1 player", maxPlayers: 1, recommendedPlayers: 1 },
 ];
 
-/** Public tier table for the home page. Discounts are whole percents. */
+/** Public tier table for the home page; mirrors TIERS in backend/db.js. Discounts
+ *  are whole percents, and `perk` is what the tier gives beyond them. */
 export const TIERS = [
-  { name: "Rookie", xp: 0, discount: 0 },
-  { name: "Gamer", xp: 200, discount: 5 },
-  { name: "Elite", xp: 500, discount: 10 },
-  { name: "Galaxy Legend", xp: 1000, discount: 15 },
+  { name: "Rookie", xp: 0, discount: 0, perk: "Points from your first hour turn into coupons." },
+  { name: "Gamer", xp: 200, discount: 5, perk: "Coupons from your points come off on top." },
+  { name: "Elite", xp: 500, discount: 10, perk: "Book 4 hours and play a 5th free, if the room is open." },
+  {
+    name: "Galaxy Legend",
+    xp: 1500,
+    discount: 15,
+    perk: "A free hour every month, and one more for every 3 you book, if the room is open.",
+  },
 ] as const;
 
 export const PS5_RATES = [
@@ -127,12 +137,14 @@ export function cupRules(cup: { team_size: number; game: string; entry_fee: numb
   const teams = cup.team_size === 2;
   const football = /\bfc\s*26\b/i.test(cup.game);
   const fee = cup.entry_fee > 0;
+  // The entry is the same for everyone (backend/tournaments.js).
+  const samePrice = fee ? " Member discounts and coupons are for bookings, not cups." : "";
   return [
     {
       q: "How do I enter?",
       a: teams
-        ? `Sign in and enter with a partner's username, or ask to be paired with someone. ${fee ? `Each player pays the ₹${cup.entry_fee} entry at check-in.` : "Entry is free."}`
-        : `Sign in and claim a seat on this page, or message the desk. ${fee ? `The ₹${cup.entry_fee} entry is paid at check-in.` : "Entry is free."}`,
+        ? `Sign in and enter with a partner's username, or ask to be paired with someone. ${fee ? `Each player pays the ₹${cup.entry_fee} entry at check-in.` : "Entry is free."}${samePrice}`
+        : `Sign in and claim a seat on this page, or message the desk. ${fee ? `The ₹${cup.entry_fee} entry is paid at check-in.` : "Entry is free."}${samePrice}`,
     },
     ...(teams
       ? [

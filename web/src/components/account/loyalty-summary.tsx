@@ -1,5 +1,7 @@
+import { Check, Clock } from "lucide-react";
 import { cn } from "cn";
-import type { ApiTier, ApiUser } from "@/lib/api";
+import type { ApiMePayload, ApiTier, ApiUser } from "@/lib/api";
+import { isoDateOffset } from "@/lib/format";
 import { tierStatus } from "@/lib/tiers";
 
 /** Progress bar from the current tier floor to the next tier. */
@@ -43,6 +45,30 @@ export function TierMeter({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** What the tier gives, and whether this month's free hour is still theirs. */
+export function TierPerks({ me, className }: { me: ApiMePayload | null; className?: string }) {
+  const meta = me ? tierStatus(me.user, me.tiers).meta : null;
+  if (!me || !meta?.perks.length) return null;
+  const month = isoDateOffset(0).slice(0, 7);
+  const used = (me.monthly_hours_used ?? []).includes(month);
+  return (
+    <ul className={cn("flex flex-col gap-2", className)}>
+      {meta.perks.map((perk) => (
+        <li key={perk} className="flex items-start gap-2.5 text-[0.8125rem] text-fg-muted">
+          <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-lamp-soft" />
+          <span>{perk}</span>
+        </li>
+      ))}
+      {meta.monthly_hours ? (
+        <li className="flex items-start gap-2.5 text-[0.8125rem] text-fg">
+          <Clock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-lamp-soft" />
+          <span>{used ? "This month’s free hour is on a booking." : "This month’s free hour is ready. Choose it when you book."}</span>
+        </li>
+      ) : null}
+    </ul>
   );
 }
 

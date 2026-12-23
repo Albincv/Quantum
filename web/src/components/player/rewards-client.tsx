@@ -6,13 +6,18 @@ import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Badge, statusVariant } from "@/components/ui/badge";
 import { useAuth } from "@/components/auth-provider";
-import { apiFetch, ApiError, type LedgerRow } from "@/lib/api";
+import { apiFetch, ApiError, type LedgerRow, type RewardKind } from "@/lib/api";
 import { formatStampLabel12 } from "@/lib/format";
 import { EmptyState, LoadingRows, Panel } from "./player-shell";
 import { useMemberResource } from "./use-member-resource";
 
+/** Whether a reward comes off a booking, rather than being handed over at the desk. */
+function onBooking(reward: { kind?: RewardKind } | undefined) {
+  return reward?.kind === "credit" || reward?.kind === "hour";
+}
+
 export function RewardsClient() {
-  const { user, me, refreshMe, notify } = useAuth();
+  const { user, me, refreshMe, notify, openBooking } = useAuth();
   const ledger = useMemberResource<LedgerRow[]>("/api/me/ledger");
   const [busyId, setBusyId] = useState("");
 
@@ -27,7 +32,7 @@ export function RewardsClient() {
       });
       await refreshMe();
       ledger.reload();
-      notify("Reward claimed. Show the voucher code at the desk.");
+      notify(onBooking(rewards.find((r) => r.id === rewardId)) ? "Claimed. Use it on your next booking." : "Reward claimed. Show the voucher code at the desk.");
     } catch (err) {
       notify(err instanceof ApiError ? err.message : "Could not redeem the reward.", "error");
     } finally {
@@ -95,7 +100,7 @@ export function RewardsClient() {
 
       <Panel title="Your vouchers">
         {vouchers.length === 0 ? (
-          <EmptyState>Vouchers you claim appear here. Show the code at the desk.</EmptyState>
+          <EmptyState>Rewards you claim appear here, ready to use on a booking.</EmptyState>
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2">
             {vouchers.map((v) => (
@@ -112,10 +117,18 @@ export function RewardsClient() {
                   <p className="mt-1 text-xs text-fg-subtle">
                     {v.status === "Used" && v.used_at
                       ? `Used ${formatStampLabel12(v.used_at)}`
-                      : `Expires ${formatStampLabel12(v.expires_at)}`}
+                      : v.status === "Reserved"
+                        ? "On your booking. It comes back if you cancel."
+                        : `Expires ${formatStampLabel12(v.expires_at)}`}
                   </p>
                 </div>
-                <Badge variant={statusVariant(v.status)}>{v.status}</Badge>
+                {v.status === "Open" && onBooking(v) ? (
+                  <Button size="sm" variant="secondary" className="shrink-0" onClick={() => openBooking({ hardwareId: "ps5" })}>
+                    Use it
+                  </Button>
+                ) : (
+                  <Badge variant={statusVariant(v.status)}>{v.status === "Reserved" ? "On a booking" : v.status}</Badge>
+                )}
               </li>
             ))}
           </ul>

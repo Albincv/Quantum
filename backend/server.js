@@ -19,7 +19,7 @@ const {
 const {
   db, seeded, fail, todayISO, nowStamp, publicUser, hashPassword, verifyPassword, TIERS,
   nid, nextMemberId, refreshStations, availability, priceBooking, createBooking, rescheduleBooking, setBookingStatus, redeem,
-  listRewards, memberRewards, saveReward, markVoucherUsed, expireOpenVouchers, loyaltySummary,
+  listRewards, memberRewards, saveReward, markVoucherUsed, applyVoucherAtDesk, monthlyHoursUsed, expireOpenVouchers, loyaltySummary,
   createSession, userFromToken, ticketText, physicalStations,
   AVATARS, validUsername, usernameTaken, uniqueUsername, defaultAvatar,
   newReferralCode, referralSummary, applyReferralCode, memberCoupons,
@@ -168,7 +168,8 @@ app.get('/api/availability', (req, res) => {
   res.json(availability({
     date,
     hardwareId: req.query.hardware,
-    durationMinutes: Number(req.query.duration_minutes || Number(req.query.duration || 2) * 60)
+    durationMinutes: Number(req.query.duration_minutes || Number(req.query.duration || 2) * 60),
+    exceptBookingId: String(req.query.moving || '')
   }));
 });
 
@@ -263,7 +264,7 @@ app.get('/api/me', requireUser, (req, res) => {
   maintainNotifications();
   expireOpenVouchers();
   const vouchers = db.prepare(`
-    SELECT id, reward_id, label, cost, status, code, expires_at, used_at, created_at
+    SELECT id, reward_id, label, cost, kind, value, booking_id, status, code, expires_at, used_at, created_at
     FROM vouchers WHERE user_id = ? ORDER BY created_at DESC
   `).all(user.id);
   const promotions = db.prepare(`
@@ -278,6 +279,8 @@ app.get('/api/me', requireUser, (req, res) => {
     promotions,
     referrals: referralSummary(user.id),
     coupons: memberCoupons(user.id),
+    // The months whose free hour is taken (Galaxy Legend).
+    monthly_hours_used: monthlyHoursUsed(user.id),
     waitlist: listWaitlist(user.id),
     notifications: memberNotifications(user.id)
   });
@@ -387,6 +390,8 @@ app.post('/api/promo-codes/validate', requireUser, (req, res) => {
     subtotal: price.subtotal,
     tier_discount: price.tierDiscount,
     promo_discount: price.promoDiscount,
+    discount_type: price.promo.discount_type,
+    discount_value: price.promo.discount_value,
     total_discount: price.discount,
     total: price.finalAmount
   });
@@ -579,7 +584,7 @@ app.get('/api/admin/overview', requireStaff, (req, res) => {
     `).all(),
     bookings,
     vouchers: db.prepare(`
-      SELECT v.id, v.reward_id, v.label, v.cost, v.status, v.code, v.expires_at,
+      SELECT v.id, v.reward_id, v.label, v.cost, v.kind, v.value, v.status, v.code, v.expires_at,
         v.used_at, v.created_at, u.name AS member_name, u.member_id,
         staff.name AS used_by_name
       FROM vouchers v JOIN users u ON u.id = v.user_id
@@ -660,6 +665,7 @@ app.post('/api/admin/walkin', requireStaff, (req, res) => {
     start_time: req.body.start_time,
     duration_minutes: Number(req.body.duration_minutes || Number(req.body.duration_hours || 1) * 60),
     promo_code: req.body.promo_code,
+    monthly_hour: req.body.monthly_hour,
     channel: 'lounge'
   });
   // Phone bookings are held as Confirmed; a guest standing at the counter can be
@@ -756,7 +762,7 @@ app.post('/api/admin/scan', requireStaff, (req, res) => {
   `).get(member.id, today) || null;
   expireOpenVouchers();
   const vouchers = db.prepare(`
-    SELECT id, reward_id, label, cost, status, code, expires_at, created_at
+    SELECT id, reward_id, label, cost, kind, value, status, code, expires_at, created_at
     FROM vouchers WHERE user_id = ? AND status = 'Open'
   `).all(member.id);
   res.json({ member: publicUser(member), reservation, vouchers });
@@ -789,16 +795,18 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Reference', 'booking_reference'], ['Member ID', 'member_id'], ['Customer', 'customer_name'],
           ['Phone', 'customer_phone'], ['Service', 'hardware_name'], ['Session', 'session_type'],
           ['VR turns', 'vr_turns'], ['VR amount', 'vr_amount'],
-          ['Date', 'booking_date'], ['Start time', 'start_time'], ['Duration hours', 'duration_hours'],
+          ['Date', 'booking_date'], ['Start time', 'start_time'], ['Duration hours', 'duration_hours'], ['Free hours in it', 'bonus_hours'],
           ['Status', 'status'], ['Channel', 'channel'], ['Subtotal', 'subtotal'],
-          ['Discount', 'discount_applied'], ['Promo code', 'promo_code'], ['Promo discount', 'promo_discount'],
+          ['Discount', 'discount_applied'], ['Member discount', 'tier_discount'], ['Monthly free hour', 'monthly_discount'],
+          ['Reward', 'voucher_discount'], ['Referral coupon', 'referral_discount'],
+          ['Promo code', 'promo_code'], ['Promo discount', 'promo_discount'],
           ['Final amount', 'final_amount'],
           ['Points earned', 'points_earned'], ['Points awarded', 'points_awarded'], ['Created at', 'created_at']
         ],
         rows: db.prepare(`
           SELECT b.id, b.user_id, b.station_id, b.hardware_id, b.booking_reference, u.member_id, b.customer_name, b.customer_phone, b.hardware_name,
-            b.session_type, b.vr_turns, b.vr_amount, b.booking_date, b.start_time, b.duration_hours, b.status, b.channel,
-            b.subtotal, b.discount_applied, b.promo_code, b.promo_discount,
+            b.session_type, b.vr_turns, b.vr_amount, b.booking_date, b.start_time, b.duration_hours, b.bonus_hours, b.status, b.channel,
+            b.subtotal, b.discount_applied, b.tier_discount, b.monthly_discount, b.voucher_discount, b.referral_discount, b.promo_code, b.promo_discount,
             b.final_amount, b.points_earned, b.points_awarded, b.created_at
           FROM bookings b JOIN users u ON u.id = b.user_id
           ORDER BY b.booking_date, b.start_time
@@ -897,6 +905,8 @@ app.post('/api/admin/members/:id/bonus', requireStaff, (req, res) => {
 
 app.post('/api/admin/rewards', requireStaff, (req, res) => {
   const reward = saveReward({
+    kind: req.body.kind,
+    value: req.body.value,
     label: clean(req.body.label, 100),
     cost: req.body.cost,
     details: clean(req.body.details, 400),
@@ -908,6 +918,8 @@ app.post('/api/admin/rewards', requireStaff, (req, res) => {
 app.post('/api/admin/rewards/:id', requireStaff, (req, res) => {
   const reward = saveReward({
     id: req.params.id,
+    kind: req.body.kind,
+    value: req.body.value,
     label: clean(req.body.label, 100),
     cost: req.body.cost,
     details: clean(req.body.details, 400),
@@ -981,6 +993,10 @@ app.delete('/api/admin/promotions/:id', requireStaff, (req, res) => {
   const result = db.prepare('DELETE FROM promotions WHERE id = ?').run(req.params.id);
   if (!result.changes) throw fail(404, 'Promotion not found.');
   res.json({ ok: true });
+});
+
+app.post('/api/admin/vouchers/:id/apply', requireStaff, (req, res) => {
+  res.json({ booking: applyVoucherAtDesk(req.params.id, req.body.booking_id) });
 });
 
 app.post('/api/admin/vouchers/:id/use', requireStaff, (req, res) => {

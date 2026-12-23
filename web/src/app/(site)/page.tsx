@@ -11,7 +11,7 @@ import { Room } from "@/components/home/room";
 import { Visit } from "@/components/home/visit";
 
 /** The browser's bar starts as the hero's dusk; the evening keeps it in step from there. */
-export const viewport: Viewport = { themeColor: "#1d2645" };
+export const viewport: Viewport = { themeColor: "#0e1430" };
 
 /**
  * The home page is one evening at the room, from four in the afternoon to
