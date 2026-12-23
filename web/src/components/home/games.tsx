@@ -360,6 +360,7 @@ export function Games() {
                 const depth = mod(i - front, COUNT);
                 const isFront = depth === 0;
                 const s = signFor(g.slug).sign;
+                const poster = Boolean(POSTERS[g.slug]);
                 return (
                   <button
                     key={g.slug}
@@ -386,14 +387,14 @@ export function Games() {
                   >
                     <span className="deck-face">
                       <GameArt slug={g.slug} load={near && (depth < 3 || depth === COUNT - 1)} lit={isFront || depth === 1} />
-                      <span className="deck-words flex flex-col justify-between">
-                        <span className="deck-genre self-start">{POSTERS[g.slug] ? null : g.genre}</span>
+                      <span className={cn("deck-words flex flex-col justify-between", poster && "p-[4.5%]")}>
+                        <span className="deck-genre self-start">{poster ? null : g.genre}</span>
                         <span className="block">
                           {/* A real poster carries its own title. */}
-                          {POSTERS[g.slug] ? null : <GameTitle slug={g.slug} title={g.title} />}
+                          {poster ? null : <GameTitle slug={g.slug} title={g.title} />}
                           <span className="mt-4 flex items-center justify-between gap-3 text-[0.8125rem] text-[#c9cfdb]">
-                            <span className="tnum">{g.play}</span>
-                            <span className="deck-tap font-semibold text-[#edf0f5]">Tap to book</span>
+                            <span className={cn("tnum", poster && "deck-label")}>{g.play}</span>
+                            <span className={cn("deck-tap font-semibold text-[#edf0f5]", poster && "deck-label")}>Tap to book</span>
                           </span>
                         </span>
                       </span>
