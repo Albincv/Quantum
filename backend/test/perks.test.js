@@ -55,6 +55,18 @@ test('Galaxy Legend starts at 1,500 XP', () => {
   assert.equal(computeTier(1500), 'Galaxy Legend');
 });
 
+test('bonus points from the desk follow the same tier limits', async () => {
+  const who = member('Elite');
+  const give = async (from, points) => {
+    db.prepare('UPDATE users SET tier_points = ? WHERE id = ?').run(from, who.id);
+    const { data } = await call(`/admin/members/${who.id}/bonus`, { body: { points, reason: 'Helped at the desk' } });
+    return [data.user.tier_points, data.user.membership_tier];
+  };
+  assert.deepEqual(await give(990, 20), [1010, 'Elite']);
+  assert.deepEqual(await give(1490, 9), [1499, 'Elite']);
+  assert.deepEqual(await give(1490, 10), [1500, 'Galaxy Legend']);
+});
+
 test('the member discount is what the desk is owed, and Rookies pay the full rate', async () => {
   for (const [tier, due] of [['Rookie', 300], ['Gamer', 285], ['Elite', 270], ['Galaxy Legend', 255]]) {
     const { data } = await book(member(tier), { booking_date: freshDay() });

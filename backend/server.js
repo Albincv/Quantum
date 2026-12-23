@@ -887,9 +887,8 @@ app.post('/api/admin/members/:id/bonus', requireStaff, (req, res) => {
   db.exec('BEGIN');
   try {
     const tierPoints = member.tier_points + points;
-    const tierName = tierPoints >= 1000 ? 'Galaxy Legend' : tierPoints >= 500 ? 'Elite' : tierPoints >= 200 ? 'Gamer' : 'Rookie';
     db.prepare('UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ? WHERE id = ?').run(
-      points, tierPoints, tierName, member.id
+      points, tierPoints, dbApi.computeTier(tierPoints), member.id
     );
     db.prepare(`
       INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, actor_user_id, type, reason, created_at)
