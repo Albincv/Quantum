@@ -12,15 +12,15 @@ const tournamentApi = require('./tournaments');
 
 const {
   listTournaments, publicTournament, memberTournamentProfile, hallOfFame, joinTournament,
-  withdrawRegistration, checkIn, approveRegistration, createTournament, setTournamentStatus,
-  generateBracket, startMatch, recordResult, setMatchTime, scheduleQueue, replaceWithWaitlist,
-  declareNoShow, adminSnapshot, getTournament
+  withdrawRegistration, choosePartner, answerInvitation, checkIn, approveRegistration, setPartner, deskCheckIn,
+  releaseUnclaimed, createTournament, updateTournament, setTournamentStatus, generateBracket, startMatch, recordResult,
+  undoResult, setMatchTime, scheduleQueue, replaceWithWaitlist, declareNoShow, adminSnapshot, getTournament
 } = tournamentApi;
 
 const {
-  db, init, state, isUniqueViolation, fail, todayISO, nowStamp, publicUser, hashPassword, verifyPassword, TIERS,
+  db, init, state, isUniqueViolation, fail, todayISO, nowStamp, publicUser, hashPassword, verifyPassword, TIERS, computeTier,
   nid, nextMemberId, refreshStations, availability, priceBooking, createBooking, rescheduleBooking, setBookingStatus, redeem,
-  listRewards, memberRewards, saveReward, markVoucherUsed, expireOpenVouchers, loyaltySummary,
+  listRewards, memberRewards, saveReward, markVoucherUsed, applyVoucherAtDesk, monthlyHoursUsed, expireOpenVouchers, loyaltySummary,
   createSession, userFromToken, ticketText, physicalStations,
   AVATARS, validUsername, usernameTaken, uniqueUsername, defaultAvatar,
   newReferralCode, referralSummary, applyReferralCode, memberCoupons,
@@ -204,7 +204,8 @@ app.get('/api/availability', async (req, res) => {
   res.json(await availability({
     date,
     hardwareId: req.query.hardware,
-    durationMinutes: Number(req.query.duration_minutes || Number(req.query.duration || 2) * 60)
+    durationMinutes: Number(req.query.duration_minutes || Number(req.query.duration || 2) * 60),
+    exceptBookingId: String(req.query.moving || '')
   }));
 });
 
@@ -299,7 +300,7 @@ app.get('/api/me', requireUser, async (req, res) => {
   await maintainNotifications();
   await expireOpenVouchers();
   const vouchers = await db.prepare(`
-    SELECT id, reward_id, label, cost, status, code, expires_at, used_at, created_at
+    SELECT id, reward_id, label, cost, kind, value, booking_id, status, code, expires_at, used_at, created_at
     FROM vouchers WHERE user_id = ? ORDER BY created_at DESC, row_seq DESC
   `).all(user.id);
   const promotions = await db.prepare(`
@@ -314,6 +315,8 @@ app.get('/api/me', requireUser, async (req, res) => {
     promotions,
     referrals: await referralSummary(user.id),
     coupons: await memberCoupons(user.id),
+    // The months whose free hour is taken (Galaxy Legend).
+    monthly_hours_used: await monthlyHoursUsed(user.id),
     waitlist: await listWaitlist(user.id),
     notifications: await memberNotifications(user.id)
   });
@@ -423,6 +426,8 @@ app.post('/api/promo-codes/validate', requireUser, async (req, res) => {
     subtotal: price.subtotal,
     tier_discount: price.tierDiscount,
     promo_discount: price.promoDiscount,
+    discount_type: price.promo.discount_type,
+    discount_value: price.promo.discount_value,
     total_discount: price.discount,
     total: price.finalAmount
   });
@@ -464,6 +469,7 @@ app.get('/api/tournaments', async (req, res) => {
 app.get('/api/tournaments/:id', async (req, res) => {
   const viewer = await userFromToken(tokenFrom(req));
   const tournament = await getTournament(req.params.id);
+  if (!tournament.enabled || tournament.status === 'Hidden') throw fail(404, 'This cup is not on at the moment.');
   res.json({
     tournament: await publicTournament(tournament, viewer?.id || null),
     hall_of_fame: await hallOfFame()
@@ -471,16 +477,24 @@ app.get('/api/tournaments/:id', async (req, res) => {
 });
 
 app.post('/api/tournaments/:id/join', requireUser, async (req, res) => {
-  const result = await joinTournament(req.user.id, req.params.id);
+  const result = await joinTournament(req.user.id, req.params.id, { partner: clean(req.body?.partner, 40) });
   res.status(result.already ? 200 : 201).json({
     ok: true,
     status: result.status,
     waitlisted: result.status === 'Waitlist',
     already: result.already,
-    bonus: 25,
-    user: publicUser(await freshUser(req.user.id)),
     tournament: await publicTournament(result.tournament, req.user.id)
   });
+});
+
+app.post('/api/tournaments/:id/partner', requireUser, async (req, res) => {
+  res.json({ ok: true, ...await choosePartner(req.user.id, req.params.id, { partner: clean(req.body?.partner, 40) }) });
+});
+
+app.post('/api/tournaments/:id/invitations/:registrationId', requireUser, async (req, res) => {
+  const answer = clean(req.body?.answer, 10);
+  if (!['accept', 'decline'].includes(answer)) throw fail(400, 'Accept or decline the invitation.');
+  res.json({ ok: true, ...await answerInvitation(req.user.id, req.params.id, req.params.registrationId, answer === 'accept') });
 });
 
 app.post('/api/tournaments/:id/withdraw', requireUser, async (req, res) => {
@@ -503,6 +517,14 @@ app.get('/api/admin/tournaments', requireStaff, async (req, res) => {
 
 app.post('/api/admin/tournaments', requireStaff, async (req, res) => {
   res.status(201).json({ ok: true, tournament: await createTournament(req.body || {}) });
+});
+
+app.post('/api/admin/tournaments/:id', requireStaff, async (req, res) => {
+  res.json({ ok: true, tournament: await updateTournament(req.params.id, req.body || {}) });
+});
+
+app.post('/api/admin/tournaments/:id/release', requireStaff, async (req, res) => {
+  res.json({ ok: true, ...await releaseUnclaimed(req.params.id) });
 });
 
 app.post('/api/admin/tournaments/:id/status', requireStaff, async (req, res) => {
@@ -529,6 +551,9 @@ app.post('/api/admin/tournaments/:id/registrations/:registrationId', requireStaf
     return res.json({ ok: true, ...await replaceWithWaitlist(tournamentId, registrationId, clean(req.body.waitlist_registration_id, 40)) });
   }
   if (action === 'no-show') return res.json({ ok: true, ...await declareNoShow(tournamentId, registrationId) });
+  if (action === 'partner') return res.json({ ok: true, ...await setPartner(tournamentId, registrationId, clean(req.body.partner, 40)) });
+  if (action === 'check-in') return res.json({ ok: true, ...await deskCheckIn(tournamentId, registrationId, true) });
+  if (action === 'undo-check-in') return res.json({ ok: true, ...await deskCheckIn(tournamentId, registrationId, false) });
   throw fail(400, 'Unknown tournament action.');
 });
 
@@ -542,6 +567,7 @@ app.post('/api/admin/tournaments/:id/matches/:matchId', requireStaff, async (req
     return res.json({ ok: true, ...await setMatchTime(tournamentId, matchId, scheduledAt) });
   }
   if (action === 'result') return res.json({ ok: true, ...await recordResult(tournamentId, matchId, req.body || {}) });
+  if (action === 'undo') return res.json({ ok: true, ...await undoResult(tournamentId, matchId) });
   throw fail(400, 'Unknown match action.');
 });
 
@@ -552,13 +578,19 @@ app.get('/api/admin/overview', requireStaff, async (req, res) => {
   const date = validDate(req.query.date) || todayISO();
   const bookings = await db.prepare('SELECT * FROM bookings WHERE booking_date = ? ORDER BY start_time, hardware_id, row_seq').all(date);
   const active = bookings.filter((booking) => !['Cancelled', 'Rejected'].includes(booking.status));
+  // Money counts once the desk has confirmed the payment, which is what marks a booking
+  // Completed. Until then it is only due, however sure the booking is.
+  const paid = active.filter((booking) => booking.status === 'Completed');
+  const due = active.filter((booking) => booking.status !== 'Completed');
+  const total = (list) => list.reduce((sum, booking) => sum + booking.final_amount, 0);
   res.json({
     date,
     today: todayISO(),
     stats: {
       active: active.length,
       checked_in: active.filter((booking) => booking.status === 'Checked-in').length,
-      revenue: active.reduce((sum, booking) => sum + booking.final_amount, 0),
+      revenue: total(paid),
+      due: total(due),
       members: (await db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get()).n
     },
     loyalty: await loyaltySummary(),
@@ -588,7 +620,7 @@ app.get('/api/admin/overview', requireStaff, async (req, res) => {
     `).all(),
     bookings,
     vouchers: await db.prepare(`
-      SELECT v.id, v.reward_id, v.label, v.cost, v.status, v.code, v.expires_at,
+      SELECT v.id, v.reward_id, v.label, v.cost, v.kind, v.value, v.status, v.code, v.expires_at,
         v.used_at, v.created_at, u.name AS member_name, u.member_id,
         staff.name AS used_by_name
       FROM vouchers v JOIN users u ON u.id = v.user_id
@@ -669,6 +701,7 @@ app.post('/api/admin/walkin', requireStaff, async (req, res) => {
     start_time: req.body.start_time,
     duration_minutes: Number(req.body.duration_minutes || Number(req.body.duration_hours || 1) * 60),
     promo_code: req.body.promo_code,
+    monthly_hour: req.body.monthly_hour,
     channel: 'lounge'
   });
   // Phone bookings are held as Confirmed; a guest standing at the counter can be
@@ -765,7 +798,7 @@ app.post('/api/admin/scan', requireStaff, async (req, res) => {
   `).get(member.id, today) || null;
   await expireOpenVouchers();
   const vouchers = await db.prepare(`
-    SELECT id, reward_id, label, cost, status, code, expires_at, created_at
+    SELECT id, reward_id, label, cost, kind, value, status, code, expires_at, created_at
     FROM vouchers WHERE user_id = ? AND status = 'Open'
   `).all(member.id);
   res.json({ member: publicUser(member), reservation, vouchers });
@@ -798,16 +831,18 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
           ['Reference', 'booking_reference'], ['Member ID', 'member_id'], ['Customer', 'customer_name'],
           ['Phone', 'customer_phone'], ['Service', 'hardware_name'], ['Session', 'session_type'],
           ['VR turns', 'vr_turns'], ['VR amount', 'vr_amount'],
-          ['Date', 'booking_date'], ['Start time', 'start_time'], ['Duration hours', 'duration_hours'],
+          ['Date', 'booking_date'], ['Start time', 'start_time'], ['Duration hours', 'duration_hours'], ['Free hours in it', 'bonus_hours'],
           ['Status', 'status'], ['Channel', 'channel'], ['Subtotal', 'subtotal'],
-          ['Discount', 'discount_applied'], ['Promo code', 'promo_code'], ['Promo discount', 'promo_discount'],
+          ['Discount', 'discount_applied'], ['Member discount', 'tier_discount'], ['Monthly free hour', 'monthly_discount'],
+          ['Reward', 'voucher_discount'], ['Referral coupon', 'referral_discount'],
+          ['Promo code', 'promo_code'], ['Promo discount', 'promo_discount'],
           ['Final amount', 'final_amount'],
           ['Points earned', 'points_earned'], ['Points awarded', 'points_awarded'], ['Created at', 'created_at']
         ],
         rows: await db.prepare(`
           SELECT b.id, b.user_id, b.station_id, b.hardware_id, b.booking_reference, u.member_id, b.customer_name, b.customer_phone, b.hardware_name,
-            b.session_type, b.vr_turns, b.vr_amount, b.booking_date, b.start_time, b.duration_hours, b.status, b.channel,
-            b.subtotal, b.discount_applied, b.promo_code, b.promo_discount,
+            b.session_type, b.vr_turns, b.vr_amount, b.booking_date, b.start_time, b.duration_hours, b.bonus_hours, b.status, b.channel,
+            b.subtotal, b.discount_applied, b.tier_discount, b.monthly_discount, b.voucher_discount, b.referral_discount, b.promo_code, b.promo_discount,
             b.final_amount, b.points_earned, b.points_awarded, b.created_at
           FROM bookings b JOIN users u ON u.id = b.user_id
           ORDER BY b.booking_date, b.start_time, b.row_seq
@@ -887,9 +922,8 @@ app.post('/api/admin/members/:id/bonus', requireStaff, async (req, res) => {
   if (!member) throw fail(404, 'Member not found.');
   await db.transaction(async () => {
     const tierPoints = member.tier_points + points;
-    const tierName = tierPoints >= 1000 ? 'Galaxy Legend' : tierPoints >= 500 ? 'Elite' : tierPoints >= 200 ? 'Gamer' : 'Rookie';
     await db.prepare('UPDATE users SET loyalty_points = loyalty_points + ?, tier_points = ?, membership_tier = ? WHERE id = ?').run(
-      points, tierPoints, tierName, member.id
+      points, tierPoints, computeTier(tierPoints), member.id
     );
     await db.prepare(`
       INSERT INTO loyalty_transactions (id, user_id, booking_id, points, xp_delta, actor_user_id, type, reason, created_at)
@@ -901,6 +935,8 @@ app.post('/api/admin/members/:id/bonus', requireStaff, async (req, res) => {
 
 app.post('/api/admin/rewards', requireStaff, async (req, res) => {
   const reward = await saveReward({
+    kind: req.body.kind,
+    value: req.body.value,
     label: clean(req.body.label, 100),
     cost: req.body.cost,
     details: clean(req.body.details, 400),
@@ -912,6 +948,8 @@ app.post('/api/admin/rewards', requireStaff, async (req, res) => {
 app.post('/api/admin/rewards/:id', requireStaff, async (req, res) => {
   const reward = await saveReward({
     id: req.params.id,
+    kind: req.body.kind,
+    value: req.body.value,
     label: clean(req.body.label, 100),
     cost: req.body.cost,
     details: clean(req.body.details, 400),
@@ -985,6 +1023,10 @@ app.delete('/api/admin/promotions/:id', requireStaff, async (req, res) => {
   const result = await db.prepare('DELETE FROM promotions WHERE id = ?').run(req.params.id);
   if (!result.changes) throw fail(404, 'Promotion not found.');
   res.json({ ok: true });
+});
+
+app.post('/api/admin/vouchers/:id/apply', requireStaff, async (req, res) => {
+  res.json({ booking: await applyVoucherAtDesk(req.params.id, req.body.booking_id) });
 });
 
 app.post('/api/admin/vouchers/:id/use', requireStaff, async (req, res) => {

@@ -88,6 +88,8 @@ If PowerShell reports that `npm` is not recognized, add your Node.js installatio
 
 The API keeps its data in PostgreSQL: Supabase in production. It reads the connection string from `DATABASE_URL`. On every start it creates any missing tables from `backend/schema.pg.sql`, then adds the two stations, the monthly cups and the rewards if they are missing. It never creates customer accounts.
 
+A database made by an earlier version is brought up to date on the same start: `backend/upgrade.js` adds the columns it lacks and fills them in for the rows already there. Starting again changes nothing more, and a start that is cut short is finished by the next one. To add a column, follow the note at the top of that file.
+
 The backend will not start without `DATABASE_URL`. For a local run, point it at a separate database, never the live one: a second free Supabase project, or any PostgreSQL 15 or later on your computer. Set it in the terminal before `npm run dev`:
 
 ```powershell
@@ -106,6 +108,15 @@ Customers create their own accounts from the site. To give staff access to an ac
 
 ```sql
 update users set role = 'staff' where email = 'staff@example.com';
+```
+
+## Tests
+
+The tournament rules, the desk's revenue, the member discounts and free hours, and the database upgrade have tests. They need a PostgreSQL server on this computer, where each test file makes a database of its own and drops it afterwards. They refuse any other host, so they can't touch the live data. Name the server if it isn't `postgres://postgres@127.0.0.1:5499/postgres`:
+
+```powershell
+$env:TEST_DATABASE_URL="postgres://postgres:<password>@127.0.0.1:5432/postgres"
+npm --prefix backend test
 ```
 
 ## Deploy
@@ -161,7 +172,7 @@ The cron trigger in `web/wrangler.jsonc` calls the API's health check every 10 m
    DATABASE_URL=postgresql://postgres.<project>:<password>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres
    ```
    The file is ignored by git; never commit it.
-3. From `backend`, run `npm run migrate`. It copies `backend/data/lounge.db` into Supabase in one transaction, checks every table row by row, and prints the counts. It refuses to run if Supabase already has accounts or bookings, and it never changes `lounge.db`.
+3. From `backend`, run `npm run migrate`. It copies `backend/data/lounge.db` into Supabase in one transaction, checks every table row by row, and prints the counts. It refuses to run if Supabase already has accounts or bookings, and it never changes `lounge.db`. A file from an older version, such as an old backup, is brought up to date as it is copied.
 4. Set `API_ORIGIN` on the Cloudflare Worker and check the site.
 
 Keep `lounge.db` as it is; it is the fallback.
@@ -185,16 +196,25 @@ It writes a dated copy of the whole database to `backend/data/backups/`, in the 
 
 - **One room, one group.** The venue is one private room with a PlayStation 5 and a VR headset. Every booking takes the whole room for a PS5 session; VR is added to that session in turns, never booked on its own. A full slot offers a "Notify me" waitlist entry. When a booking is cancelled, every member waiting for that date gets a WhatsApp offer, and the offer is held for two hours.
 - **Booking.** Members choose players and length, add up to four VR turns if they want them, then a date and a free start time. Successful bookings show a printable ticket with a booking-reference QR, a calendar file and directions. Members can move or cancel upcoming sessions from their bookings page. The home page also lists tonight's free one-hour start times without signing in.
-- **Discounts.** Membership tiers take 5% (Gamer), 10% (Elite) or 15% (Galaxy Legend) off. On top of that, a booking can use either one staff promo code or one referral coupon, not both.
-- **Loyalty.** Each completed booking earns 10 lifetime XP and 10 spendable points per hour of the session. VR turns happen inside the session, so they add no XP or points. Every fifth completed booking adds 50 XP and 50 points. XP sets the membership tier; spending points never reduces XP. Points buy rewards, which become coded vouchers that staff mark as used. Vouchers expire after 90 days, and each reward can be claimed once per member. The launch reward is a ₹50 suite credit for 100 points.
+- **Discounts.** Membership tiers take 5% (Gamer, from 200 XP), 10% (Elite, from 500 XP) or 15% (Galaxy Legend, from 1,500 XP) off every booking. On top of that a booking can use one coupon: a reward voucher, a referral coupon or a staff promo code. The booking page shows what comes off, and the price there is the price to pay at the desk. None of this applies to tournaments.
+- **Free hours.** They need the room to be open right after the paid hours, before closing.
+  - *Elite:* book 4 hours and the 5th is free. If the room is taken after the 4th, the booking stays 4 hours.
+  - *Galaxy Legend:* 1 hour free for every 3 booked, on the same terms, and 1 hour a month taken off a booking for any number of players.
+  - Free hours earn XP and points like any other hour played. Moving a booking works them out again for the new time; the price stays.
+- **Loyalty.** Each completed booking earns 10 lifetime XP and 10 spendable points per hour of the session. VR turns happen inside the session, so they add no XP or points. Every fifth completed booking adds 50 XP and 50 points. XP sets the membership tier; spending points never reduces XP. Points buy rewards, which become coded vouchers. One worth money or time is chosen while booking, or put on today's booking by the desk; it is held while the booking stands, used up when the desk confirms payment, and comes back if the booking is cancelled. Staff mark any other kind as used. Vouchers expire after 90 days, and each reward can be claimed once per member. The launch reward is a ₹50 suite credit for 100 points.
 - **Referrals.** Each member has a referral code. A referral counts once the friend completes their first session. At 6 counted referrals the referrer earns a ₹150 coupon, and at 12 a ₹300 coupon.
-- **Tournaments.** Monthly cups with registration, a capacity-based waitlist, check-in before the start, a generated bracket and match results. Winners join the hall of fame.
+- **Tournaments.** Single-elimination cups for 2 to 8 entries. Mortal Kombat 1 is one against one; EA FC 26 and WWE 2K26 are two against two, and an entry is a team.
+  - *Teams.* A member names a partner by username, who accepts in the Arena, or enters alone and is paired with the next member who does the same. The desk can add a partner too. A team needs both players before the desk can approve it.
+  - *On, off and dates.* A cup shows on the site only while the desk has it switched on. It can have a start date, with or without a countdown, or no date at all. A date that passes without a bracket closes entries, and the cup leaves the site a day later.
+  - *Check-in* opens on the day and closes 15 minutes before the start; the desk can check anyone in at any time. A cup without a date is checked in at the desk.
+  - *The bracket* seeds the approved entries, gives byes to the top seeds and queues the matches one at a time on the one PlayStation. The higher score wins. An absent side gives its opponent a walkover, or its place to the first on the waitlist before it has played. A result can be undone until the winner has played on.
+  - *Points.* Taking part earns 25 XP and 25 points, given when the cup finishes, to those who turned up. The winners join the hall of fame.
 - **Staff desk.** Staff can:
-  - see today's sessions, check guests in, complete sessions (this confirms payment and awards points) and cancel bookings
+  - see today's sessions, check guests in, confirm payment (this ends the session, adds it to revenue and awards points) and cancel bookings. Revenue counts confirmed payments only; what is still due shows beside it
   - create walk-in accounts, which return a temporary password
-  - look up members by ID, phone or booking reference, and award documented bonus XP and points
+  - look up members by ID, phone or booking reference, take a member's voucher off today's booking, and award documented bonus XP and points
   - manage rewards, promo codes, announcements, café stock, stations and the WhatsApp outbox
-  - run tournament registration, brackets and results
+  - create cups, switch them on and off, set a start date and the countdown, approve entries, complete teams, draw brackets and record results
   - download an `.xlsx` export
 - **Export.** The workbook has user, booking, loyalty-ledger, voucher and reward sheets. Password hashes and session tokens are excluded, but it contains customers' personal data, so store it securely.
 
@@ -242,7 +262,7 @@ All routes live under `/api` on the backend.
   - `POST /auth/register`, `/auth/login`, `/auth/logout`
 - **Members:**
   - `GET /me`, `/me/bookings`, `/me/waitlist`, `/me/ledger`, `/me/referrals`, `/me/tournaments`, `/me/qr`, `/me/bookings/:id/qr`
-  - `POST /me/profile`, `/me/referrals/apply`, `/bookings`, `/bookings/:id/cancel`, `/bookings/:id/reschedule`, `/waitlist`, `/waitlist/:id/cancel`, `/promo-codes/validate`, `/coupons/validate`, `/rewards/redeem`, `/tournaments/:id/join`, `/tournaments/:id/withdraw`, `/tournaments/:id/check-in`
+  - `POST /me/profile`, `/me/referrals/apply`, `/bookings`, `/bookings/:id/cancel`, `/bookings/:id/reschedule`, `/waitlist`, `/waitlist/:id/cancel`, `/promo-codes/validate`, `/coupons/validate`, `/rewards/redeem`, `/tournaments/:id/join`, `/tournaments/:id/withdraw`, `/tournaments/:id/check-in`, `/tournaments/:id/partner`, `/tournaments/:id/invitations/:registrationId`
 - **Staff:** everything under `/admin`:
   - overview
   - walk-ins

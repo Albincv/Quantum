@@ -1,8 +1,7 @@
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 
 const { db, isUniqueViolation, exclusive, SETUP_LOCK } = require('./pg');
+const { applySchema } = require('./upgrade');
 
 const ZONE = 'Asia/Kolkata';
 
@@ -31,19 +30,32 @@ const PRICING = {
   vr: { perTurn: 80, turnMinutes: 15, maxTurns: 4 }
 };
 
+// What each tier gives. Of every booking: `discount` off, and one free hour for
+// each `bonus_every` hours booked, played straight after the session if the room is
+// free then. `monthly_hours` is how many hours a calendar month cost nothing.
+// Cups are never discounted: their entry fee is the same for everyone.
 const TIERS = [
-  { name: 'Rookie', min: 0, discount: 0, next: 'Gamer', target: 200, perks: ['Standard booking rates', '10 XP per completed hour', 'Digital membership pass'] },
-  { name: 'Gamer', min: 200, discount: 0.05, next: 'Elite', target: 500, perks: ['5% off PS5 and VR bookings', '50 XP and 50 points every fifth completed booking', 'Redeem points for rewards'] },
-  { name: 'Elite', min: 500, discount: 0.1, next: 'Galaxy Legend', target: 1000, perks: ['10% off PS5 and VR bookings', 'Member progress and achievements', 'Redeem points for rewards'] },
-  { name: 'Galaxy Legend', min: 1000, discount: 0.15, next: null, target: null, perks: ['15% off PS5 and VR bookings', 'Top membership tier', 'Redeem points for rewards'] }
+  { name: 'Rookie', min: 0, discount: 0, bonus_every: 0, monthly_hours: 0, next: 'Gamer', target: 200, perks: ['Standard booking rates', '10 XP per completed hour', 'Digital membership pass'] },
+  { name: 'Gamer', min: 200, discount: 0.05, bonus_every: 0, monthly_hours: 0, next: 'Elite', target: 500, perks: ['5% off PS5 and VR bookings', '50 XP and 50 points every fifth completed booking', 'Redeem points for rewards'] },
+  { name: 'Elite', min: 500, discount: 0.1, bonus_every: 4, monthly_hours: 0, next: 'Galaxy Legend', target: 1500, perks: ['10% off PS5 and VR bookings', 'Book 4 hours and the next hour is free, if the room is free', 'Redeem points for rewards'] },
+  { name: 'Galaxy Legend', min: 1500, discount: 0.15, bonus_every: 3, monthly_hours: 1, next: null, target: null, perks: ['15% off PS5 and VR bookings', 'One free hour every month, for any number of players', 'A free hour for every 3 you book, if the room is free', 'Redeem points for rewards'] }
 ];
 
 const AVATARS = ['knight', 'visor', 'arcanist', 'corsair', 'shinobi', 'tiger', 'visitor', 'reaper', 'wyrm', 'orbiter', 'raider', 'oni', 'phoenix', 'wolf', 'imp'];
 
+// How a cup is played follows from its game: football and wrestling are two against
+// two, everything else is one against one.
+const TEAM_GAMES = [/\bfc\s*26\b/i, /\bwwe\b/i];
+
+function teamSizeFor(game) {
+  return TEAM_GAMES.some((pattern) => pattern.test(String(game || ''))) ? 2 : 1;
+}
+
+// A cup's capacity counts entries: players in a 1v1 cup, teams in a 2v2 one.
 const TOURNAMENT_SEEDS = [
-  { id: 'trn_fc26', title: 'FC 26 Monthly Cup', game: 'EA FC 26', format: 'Single elimination · 8 players', starts_at: '2026-12-12 19:00', entry_fee: 150, prize: '₹4,000 prize pool', capacity: 8, accent: '#b39aff', sort: 1 },
-  { id: 'trn_mk1', title: 'MK1 Monthly Cup', game: 'Mortal Kombat 1', format: 'Single elimination · 8 players', starts_at: '2027-01-09 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 2 },
-  { id: 'trn_wwe', title: 'WWE 2K26 Monthly Cup', game: 'WWE 2K26', format: 'Single elimination · 8 players', starts_at: '2027-02-13 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 3 }
+  { id: 'trn_fc26', title: 'FC 26 Monthly Cup', game: 'EA FC 26', format: 'Single elimination · 4 teams of 2', team_size: 2, starts_at: '2026-12-12 19:00', entry_fee: 150, prize: '₹4,000 prize pool', capacity: 4, accent: '#b39aff', sort: 1 },
+  { id: 'trn_mk1', title: 'MK1 Monthly Cup', game: 'Mortal Kombat 1', format: 'Single elimination · 8 players', team_size: 1, starts_at: '2027-01-09 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 2 },
+  { id: 'trn_wwe', title: 'WWE 2K26 Monthly Cup', game: 'WWE 2K26', format: 'Single elimination · 4 teams of 2', team_size: 2, starts_at: '2027-02-13 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 4, accent: '#b39aff', sort: 3 }
 ];
 
 const REFERRAL_MILESTONES = [
@@ -51,9 +63,13 @@ const REFERRAL_MILESTONES = [
   { count: 12, amount: 300, points: 120, label: '₹300 referral credit' }
 ];
 
+// `kind` is what a claimed reward does. A 'credit' takes `value` rupees off a booking and
+// an 'hour' makes `value` hours of it free; both are picked while booking. Anything else
+// is 'desk': staff hand it over and mark it used.
+const REWARD_KINDS = ['credit', 'hour', 'desk'];
 const REWARD_SEEDS = [
-  { id: 'credit50', cost: 100, label: '₹50 suite credit', details: '₹50 off one standard PS5 or VR booking. Cannot be combined with tier discounts or promo codes.', active: 1 },
-  { id: 'hour', cost: 250, label: '1 free hour pass', details: 'One complimentary hour on a standard booking. Cannot be combined with tier discounts or promo codes.', active: 0 },
+  { id: 'credit50', cost: 100, label: '₹50 suite credit', details: '₹50 off one booking, on top of your member discount. Choose it when you book. One coupon a booking.', kind: 'credit', value: 50, active: 1 },
+  { id: 'hour', cost: 250, label: '1 free hour pass', details: 'One hour of a booking free. Choose it when you book. One coupon a booking.', kind: 'hour', value: 1, active: 0 },
   { id: 'vip', cost: 500, label: 'VIP day pass', details: 'VIP benefits must be confirmed by lounge staff before this reward is activated.', active: 0 },
   { id: 'legend', cost: 1000, label: 'Galaxy Legend status pass', details: 'This reward is inactive. Membership tier is based on lifetime XP.', active: 0 }
 ];
@@ -146,14 +162,11 @@ function hardwareOfStation(station) {
 }
 
 function computeTier(points) {
-  if (points >= 1000) return 'Galaxy Legend';
-  if (points >= 500) return 'Elite';
-  if (points >= 200) return 'Gamer';
-  return 'Rookie';
+  return TIERS.findLast((tier) => points >= tier.min)?.name || TIERS[0].name;
 }
 
-function tierRate(name) {
-  return (TIERS.find((tier) => tier.name === name) || TIERS[0]).discount;
+function tierOf(name) {
+  return TIERS.find((tier) => tier.name === name) || TIERS[0];
 }
 
 function hashPassword(password) {
@@ -651,6 +664,12 @@ async function saveReward(input, actorUserId) {
 
   const existing = id ? await db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id) : null;
   if (id && !existing) throw fail(404, 'Reward not found.');
+  // Left out, a reward keeps what it does.
+  const kind = String(input.kind || existing?.kind || 'desk');
+  const value = kind === 'desk' ? 0 : Number(input.value ?? existing?.value);
+  if (!REWARD_KINDS.includes(kind)) throw fail(400, 'Choose what the reward does.');
+  if (kind === 'credit' && (!Number.isInteger(value) || value < 1 || value > 5000)) throw fail(400, 'A credit is worth ₹1 to ₹5,000.');
+  if (kind === 'hour' && (!Number.isInteger(value) || value < 1 || value > 4)) throw fail(400, 'A free hour pass covers 1 to 4 hours.');
   if (active && !existing?.active && (await db.prepare('SELECT COUNT(*) AS count FROM loyalty_rewards WHERE active = 1').get()).count >= 3) {
     throw fail(409, 'Only three rewards can be active at a time.');
   }
@@ -658,17 +677,17 @@ async function saveReward(input, actorUserId) {
   if (existing) {
     await db.prepare(`
       UPDATE loyalty_rewards
-      SET label = ?, cost = ?, details = ?, active = ?, updated_by = ?, updated_at = ?
+      SET label = ?, cost = ?, details = ?, kind = ?, value = ?, active = ?, updated_by = ?, updated_at = ?
       WHERE id = ?
-    `).run(label, cost, details, active, actorUserId, timestamp, id);
+    `).run(label, cost, details, kind, value, active, actorUserId, timestamp, id);
     return await db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(id);
   }
 
   const rewardId = nid('rw');
   await db.prepare(`
-    INSERT INTO loyalty_rewards (id, label, cost, details, active, created_by, updated_by, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(rewardId, label, cost, details, active, actorUserId, actorUserId, timestamp, timestamp);
+    INSERT INTO loyalty_rewards (id, label, cost, details, kind, value, active, created_by, updated_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(rewardId, label, cost, details, kind, value, active, actorUserId, actorUserId, timestamp, timestamp);
   return await db.prepare('SELECT * FROM loyalty_rewards WHERE id = ?').get(rewardId);
 }
 
@@ -735,14 +754,21 @@ function validDurationMinutes(hardwareId, durationMinutes) {
   return false;
 }
 
-async function availability({ date, hardwareId, durationMinutes }) {
+// Whole hours the room stays free once a session ends, up to closing at midnight.
+function freeHoursAfter(bookings, endMinute) {
+  const next = Math.min(24 * 60, ...bookings.map((booking) => toMinutes(booking.start_time)).filter((start) => start >= endMinute));
+  return Math.floor((next - endMinute) / 60);
+}
+
+async function availability({ date, hardwareId, durationMinutes, exceptBookingId = '' }) {
   if (!HARDWARE[hardwareId]) throw fail(400, 'Choose a suite.');
   const minutes = Number(durationMinutes);
   if (!validDurationMinutes(hardwareId, minutes)) throw fail(400, 'Choose a valid session length.');
   if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
   const today = todayISO();
   const stations = await bookableStations(hardwareId);
-  const bookings = await roomBookingsOn(date);
+  // A booking being moved doesn't stand in its own way.
+  const bookings = (await roomBookingsOn(date)).filter((booking) => booking.id !== exceptBookingId);
   const now = nowMinutes();
   const slots = slotStarts(minutes, hardwareId).filter((time) => {
     if (date < today) return false;
@@ -755,7 +781,8 @@ async function availability({ date, hardwareId, durationMinutes }) {
     const past = date < today || (date === today && toMinutes(time) + minutes <= now);
     const reason = reserved ? 'Reserved' : stations.length === 0 ? 'Unavailable' : past ? 'Unavailable' : 'Available';
     const open = reason === 'Available' ? 1 : 0;
-    return { time, open, capacity: stations.length > 0 ? 1 : 0, reason };
+    const free_after = open ? freeHoursAfter(bookings, toMinutes(time) + minutes) : 0;
+    return { time, open, free_after, capacity: stations.length > 0 ? 1 : 0, reason };
   });
   return { date, hardware: hardwareId, duration_minutes: minutes, capacity: stations.length > 0 ? 1 : 0, slots };
 }
@@ -777,15 +804,38 @@ async function priceBooking(user, input) {
     throw fail(400, `Add between 0 and ${PRICING.vr.maxTurns} VR turns.`);
   }
   if (vrTurns * PRICING.vr.turnMinutes > durationMinutes) throw fail(400, 'VR turns must fit inside the session.');
-  const ps5Amount = PRICING.ps5PerHourByPlayers[playerCount] * duration;
+  const hourRate = PRICING.ps5PerHourByPlayers[playerCount];
+  const ps5Amount = hourRate * duration;
   const vrAmount = vrTurns * PRICING.vr.perTurn;
   const sessionType = `${playerCount} player${playerCount === 1 ? '' : 's'}`
     + (vrTurns ? ` + ${vrTurns} VR turn${vrTurns === 1 ? '' : 's'}` : '');
   const subtotal = ps5Amount + vrAmount;
-  const tierDiscount = Math.round(subtotal * tierRate(user.membership_tier));
+  const tier = tierOf(user.membership_tier);
   const requestedCode = String(input.promo_code || '').trim().toUpperCase();
   const requestedCouponId = String(input.referral_coupon_id || '').trim();
-  if (requestedCode && requestedCouponId) throw fail(400, 'Use one coupon per booking. Remove the promo code or the referral coupon.');
+  const requestedVoucherId = String(input.voucher_id || '').trim();
+  if ([requestedCode, requestedCouponId, requestedVoucherId].filter(Boolean).length > 1) {
+    throw fail(400, 'Use one coupon per booking: a promo code, a referral coupon or a reward.');
+  }
+  const monthlyHour = input.monthly_hour === true || input.monthly_hour === 1;
+  if (monthlyHour) await checkMonthlyHour(user, tier, input.booking_date);
+  let voucher = null;
+  if (requestedVoucherId) {
+    await expireOpenVouchers();
+    voucher = await db.prepare('SELECT * FROM vouchers WHERE id = ? AND user_id = ?').get(requestedVoucherId, user.id);
+    if (!voucher || voucher.status !== 'Open') throw fail(400, 'That reward is not available.');
+    if (voucher.kind === 'desk') throw fail(400, 'That reward is given at the desk, not taken off a booking.');
+  }
+  // Free hours come off first, then the tier's discount off what is left, then one coupon.
+  const voucherHours = voucher?.kind === 'hour' ? voucher.value : 0;
+  if (Number(monthlyHour) + voucherHours > duration) throw fail(400, 'Book at least as many hours as you have free.');
+  const monthlyDiscount = monthlyHour ? hourRate : 0;
+  const charged = subtotal - monthlyDiscount - hourRate * voucherHours;
+  const tierDiscount = Math.round(charged * tier.discount);
+  const payable = charged - tierDiscount;
+  const needsMore = (amount) => fail(400, `This coupon needs a booking above ₹${amount}. Extend the session or use it on another night.`);
+  if (voucher?.kind === 'credit' && payable <= voucher.value) throw needsMore(voucher.value);
+  const voucherDiscount = voucher?.kind === 'credit' ? voucher.value : hourRate * voucherHours;
   let promo = null;
   if (requestedCode) {
     promo = await db.prepare('SELECT * FROM promo_codes WHERE lower(code) = lower(?) AND active = 1').get(requestedCode);
@@ -797,20 +847,18 @@ async function priceBooking(user, input) {
     await expireReferralCoupons();
     coupon = await db.prepare('SELECT * FROM referral_coupons WHERE id = ? AND user_id = ?').get(requestedCouponId, user.id);
     if (!coupon || coupon.status !== 'Open') throw fail(400, 'That referral coupon is not available.');
-    if (subtotal - tierDiscount <= coupon.amount) {
-      throw fail(400, `This coupon needs a booking above ₹${coupon.amount}. Extend the session or use it on another night.`);
-    }
+    if (payable <= coupon.amount) throw needsMore(coupon.amount);
   }
   const promoDiscount = promo
     ? Math.min(
-      subtotal - tierDiscount,
+      payable,
       promo.discount_type === 'percentage'
-        ? Math.round(subtotal * promo.discount_value / 100)
+        ? Math.round(charged * promo.discount_value / 100)
         : promo.discount_value
     )
     : 0;
   const couponDiscount = coupon ? coupon.amount : 0;
-  const discount = tierDiscount + promoDiscount + couponDiscount;
+  const discount = monthlyDiscount + tierDiscount + voucherDiscount + promoDiscount + couponDiscount;
   return {
     hardware,
     sessionType,
@@ -818,6 +866,12 @@ async function priceBooking(user, input) {
     durationMinutes,
     vrTurns,
     vrAmount,
+    tier,
+    monthlyHour,
+    monthlyDiscount,
+    voucherId: voucher?.id || null,
+    voucherDiscount,
+    promo,
     promoId: promo?.id || null,
     promoCode: promo?.code || '',
     promoDiscount,
@@ -827,10 +881,44 @@ async function priceBooking(user, input) {
     subtotal,
     tierDiscount,
     discount,
-    finalAmount: subtotal - discount,
-    points: Math.max(1, Math.round(duration * 10))
+    finalAmount: subtotal - discount
   };
 }
+
+// The months (YYYY-MM) in which a member has already played, or booked, their free hour.
+async function monthlyHoursUsed(userId, exceptBookingId = '') {
+  return (await db.prepare(`
+    SELECT substr(booking_date, 1, 7) AS month FROM bookings
+    WHERE user_id = ? AND monthly_hour = 1 AND status != 'Cancelled' AND id != ?
+    GROUP BY month ORDER BY MIN(row_seq)
+  `).all(userId, exceptBookingId)).map((row) => row.month);
+}
+
+async function checkMonthlyHour(user, tier, date, exceptBookingId) {
+  if (!tier.monthly_hours) throw fail(400, 'The free monthly hour comes with Galaxy Legend.');
+  if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
+  if ((await monthlyHoursUsed(user.id, exceptBookingId)).includes(date.slice(0, 7))) {
+    throw fail(409, "This month's free hour is already used. The next one comes with the new month.");
+  }
+}
+
+/**
+ * The tier's free hours after a session of `hours` from `start`: as many as were earned
+ * and the room can give. `requested` is what the member was shown; if someone has taken
+ * that hour since, they are asked again rather than quietly given less.
+ */
+async function bonusHours({ tier, date, start, hours, requested, exceptBookingId = '' }) {
+  const earned = tier.bonus_every ? Math.floor(hours / tier.bonus_every) : 0;
+  const others = (await roomBookingsOn(date)).filter((booking) => booking.id !== exceptBookingId);
+  const possible = Math.min(earned, freeHoursAfter(others, toMinutes(start) + hours * 60));
+  if (requested === undefined || requested === null) return possible;
+  const wanted = Number(requested);
+  if (!Number.isInteger(wanted) || wanted < 0 || wanted > earned) throw fail(400, 'That free hour is not part of this booking.');
+  if (wanted > possible) throw fail(409, 'The free hour after your session has just been taken. Check the time and confirm again.');
+  return wanted;
+}
+
+const sessionPoints = (hours) => Math.max(1, Math.round(hours * 10));
 
 async function quote(user, input) {
   const priced = await priceBooking(user, input);
@@ -844,7 +932,9 @@ async function quote(user, input) {
   const offered = slotStarts(durationMinutes, priced.hardware.id);
   if (!offered.includes(start)) throw fail(400, 'That time is outside the hours for this booking.');
   if (date === today && toMinutes(start) + durationMinutes <= nowMinutes()) throw fail(400, 'That session has already ended.');
-  return { ...priced, date, start };
+  const bonus = await bonusHours({ tier: priced.tier, date, start, hours: priced.duration, requested: input.bonus_hours });
+  const held = priced.duration + bonus;
+  return { ...priced, date, start, bonus, held, points: sessionPoints(held) };
 }
 
 const BOOKING_CHANNELS = ['website', 'whatsapp', 'lounge'];
@@ -871,7 +961,7 @@ async function createBooking(user, input) {
     const stations = await bookableStations(priced.hardware.id);
     const bookings = await roomBookingsOn(priced.date);
     const station = stations.find((candidate) => !bookings.some((booking) => (
-      overlaps(priced.start, priced.duration, booking.start_time, booking.duration_hours)
+      overlaps(priced.start, priced.held, booking.start_time, booking.duration_hours)
     )));
     if (!station) {
       throw fail(409, 'The room is already booked at that time. Pick another slot.');
@@ -899,12 +989,18 @@ async function createBooking(user, input) {
       vr_amount: priced.vrAmount,
       booking_date: priced.date,
       start_time: priced.start,
-      duration_hours: priced.duration,
+      duration_hours: priced.held,
+      bonus_hours: priced.bonus,
       status: 'Confirmed',
       booking_reference: reference,
       channel,
       subtotal: priced.subtotal,
       discount_applied: priced.discount,
+      tier_discount: priced.tierDiscount,
+      monthly_hour: priced.monthlyHour ? 1 : 0,
+      monthly_discount: priced.monthlyDiscount,
+      voucher_id: priced.voucherId,
+      voucher_discount: priced.voucherDiscount,
       promo_code: priced.promoCode || null,
       promo_discount: priced.promoDiscount,
       referral_coupon_id: priced.couponId || null,
@@ -919,16 +1015,26 @@ async function createBooking(user, input) {
         id, user_id, station_id, customer_name, customer_phone, hardware_id, hardware_name,
         session_type, vr_turns, vr_amount, booking_date, start_time, duration_hours, status, booking_reference,
         channel, subtotal, discount_applied, promo_code, promo_discount, referral_coupon_id,
-        referral_discount, final_amount, points_earned, points_awarded, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        referral_discount, final_amount, points_earned, points_awarded, created_at,
+        tier_discount, bonus_hours, monthly_hour, monthly_discount, voucher_id, voucher_discount
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       booking.id, booking.user_id, booking.station_id, booking.customer_name, booking.customer_phone,
       booking.hardware_id, booking.hardware_name, booking.session_type, booking.vr_turns, booking.vr_amount, booking.booking_date,
       booking.start_time, booking.duration_hours, booking.status, booking.booking_reference,
       booking.channel, booking.subtotal, booking.discount_applied, booking.promo_code,
       booking.promo_discount, booking.referral_coupon_id, booking.referral_discount,
-      booking.final_amount, booking.points_earned, booking.points_awarded, booking.created_at
+      booking.final_amount, booking.points_earned, booking.points_awarded, booking.created_at,
+      booking.tier_discount, booking.bonus_hours, booking.monthly_hour, booking.monthly_discount,
+      booking.voucher_id, booking.voucher_discount
     );
+    if (priced.voucherId) {
+      const held = await db.prepare(`
+        UPDATE vouchers SET status = 'Reserved', booking_id = ?
+        WHERE id = ? AND user_id = ? AND status = 'Open'
+      `).run(booking.id, priced.voucherId, user.id);
+      if (held.changes !== 1) throw fail(409, 'That reward was just used.');
+    }
     if (priced.couponId) {
       const reserved = await db.prepare(`
         UPDATE referral_coupons SET status = 'Reserved', booking_id = ?
@@ -947,9 +1053,14 @@ async function createBooking(user, input) {
     userId: user.id,
     bookingId: booking.id,
     template: 'booking_confirmed',
-    message: `Quantum Galaxy: ${first}, your ${booking.hardware_name}${booking.vr_turns ? ` with ${booking.vr_turns} VR turn${booking.vr_turns === 1 ? '' : 's'}` : ''} is reserved for ${booking.booking_date} at ${time12(booking.start_time)} (${booking.duration_hours}h). Ref ${booking.booking_reference}. ₹${booking.final_amount} due at the lounge. Reply here to change it.`
+    message: `Quantum Galaxy: ${first}, your ${booking.hardware_name}${booking.vr_turns ? ` with ${booking.vr_turns} VR turn${booking.vr_turns === 1 ? '' : 's'}` : ''} is reserved for ${booking.booking_date} at ${time12(booking.start_time)} (${hoursText(booking)}). Ref ${booking.booking_reference}. ₹${booking.final_amount} due at the lounge. Reply here to change it.`
   });
   return booking;
+}
+
+// "3h", or "4h, 1h of it free" when a tier's free hour follows the session.
+function hoursText(booking) {
+  return `${booking.duration_hours}h${booking.bonus_hours ? `, ${booking.bonus_hours}h of it free` : ''}`;
 }
 
 async function setBookingStatus(id, status, actorUserId = null) {
@@ -1014,7 +1125,15 @@ async function setBookingStatus(id, status, actorUserId = null) {
         await db.prepare(`UPDATE referral_coupons SET status = 'Used', used_at = ? WHERE id = ? AND status = 'Reserved'`)
           .run(nowStamp(), booking.referral_coupon_id);
       }
+      if (booking.voucher_id) {
+        await db.prepare(`UPDATE vouchers SET status = 'Used', used_at = ?, used_by = ? WHERE id = ? AND status = 'Reserved'`)
+          .run(nowStamp(), actorUserId, booking.voucher_id);
+      }
       await qualifyReferral(booking.user_id, booking.id);
+    }
+    if (status === 'Cancelled' && booking.voucher_id) {
+      await db.prepare(`UPDATE vouchers SET status = 'Open', booking_id = NULL WHERE id = ? AND status = 'Reserved'`)
+        .run(booking.voucher_id);
     }
     if (status === 'Cancelled' && booking.referral_coupon_id) {
       await db.prepare(`UPDATE referral_coupons SET status = 'Open', booking_id = NULL WHERE id = ? AND status = 'Reserved'`)
@@ -1060,7 +1179,8 @@ async function setBookingStatus(id, status, actorUserId = null) {
   return updated;
 }
 
-// Moves a confirmed reservation to another open slot without re-pricing it.
+// Moves a confirmed reservation to another open slot without re-pricing it. A tier's
+// free hours are worked out again, as they depend on what follows at the new time.
 async function rescheduleBooking(userId, bookingId, input = {}) {
   const booking = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
   if (!booking || booking.user_id !== userId) throw fail(404, 'Reservation not found.');
@@ -1071,7 +1191,8 @@ async function rescheduleBooking(userId, bookingId, input = {}) {
   if (date < today) throw fail(400, 'That date has already passed.');
   if (date > shiftDate(180)) throw fail(400, 'Reservations open 180 days ahead.');
   const start = String(input.start_time || '');
-  const durationMinutes = Math.round(Number(booking.duration_hours) * 60);
+  const booked = Number(booking.duration_hours) - booking.bonus_hours;
+  const durationMinutes = Math.round(booked * 60);
   if (!slotStarts(durationMinutes, booking.hardware_id).includes(start)) {
     throw fail(400, 'That time is outside the hours for this booking.');
   }
@@ -1081,14 +1202,22 @@ async function rescheduleBooking(userId, bookingId, input = {}) {
   if (date === booking.booking_date && start === booking.start_time) {
     throw fail(409, 'That is already your booking time.');
   }
+  const owner = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const tier = tierOf(owner.membership_tier);
+  if (booking.monthly_hour && date.slice(0, 7) !== booking.booking_date.slice(0, 7)) await checkMonthlyHour(owner, tier, date, booking.id);
+  const bonus = booking.hardware_id === 'ps5'
+    ? await bonusHours({ tier, date, start, hours: booked, requested: input.bonus_hours, exceptBookingId: booking.id })
+    : 0;
+  const held = booked + bonus;
   await db.transaction(async () => {
     await db.prepare(ROOM_LOCK).get();
     const conflict = (await roomBookingsOn(date)).some((other) => (
       other.id !== booking.id
-      && overlaps(start, booking.duration_hours, other.start_time, other.duration_hours)
+      && overlaps(start, held, other.start_time, other.duration_hours)
     ));
     if (conflict) throw fail(409, 'The room is already booked at that time. Pick another slot.');
-    await db.prepare('UPDATE bookings SET booking_date = ?, start_time = ? WHERE id = ?').run(date, start, booking.id);
+    await db.prepare('UPDATE bookings SET booking_date = ?, start_time = ?, duration_hours = ?, bonus_hours = ?, points_earned = ? WHERE id = ?')
+      .run(date, start, held, bonus, sessionPoints(held), booking.id);
     await db.prepare(`DELETE FROM notifications WHERE booking_id = ? AND template = 'booking_reminder' AND status = 'Queued'`).run(booking.id);
   });
   await refreshStations();
@@ -1139,16 +1268,18 @@ async function claimReward(userId, reward) {
       reward_id: reward.id,
       label: reward.label,
       cost: reward.cost,
+      kind: reward.kind,
+      value: reward.value,
       status: 'Open',
       code: await newVoucherCode(),
       expires_at: `${shiftDate(90)} ${createdAt.slice(11)}`,
       created_at: createdAt
     };
     await db.prepare(`
-      INSERT INTO vouchers (id, user_id, reward_id, label, cost, status, code, expires_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO vouchers (id, user_id, reward_id, label, cost, kind, value, status, code, expires_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      voucher.id, voucher.user_id, voucher.reward_id, voucher.label, voucher.cost,
+      voucher.id, voucher.user_id, voucher.reward_id, voucher.label, voucher.cost, voucher.kind, voucher.value,
       voucher.status, voucher.code, voucher.expires_at, voucher.created_at
     );
     await db.prepare(`
@@ -1159,8 +1290,42 @@ async function claimReward(userId, reward) {
   });
 }
 
+/**
+ * At the desk, for a member who forgot to pick their reward while booking: takes it off
+ * a booking that isn't paid yet, so what they pay and what goes into revenue agree.
+ */
+async function applyVoucherAtDesk(id, bookingId) {
+  await expireOpenVouchers();
+  const voucher = await db.prepare('SELECT * FROM vouchers WHERE id = ?').get(id);
+  if (!voucher || voucher.status !== 'Open') throw fail(404, 'Open voucher not found.');
+  if (voucher.kind === 'desk') throw fail(400, 'That reward is not money off a booking.');
+  const booking = await db.prepare('SELECT * FROM bookings WHERE id = ? AND user_id = ?').get(String(bookingId || ''), voucher.user_id);
+  if (!booking || !['Confirmed', 'Checked-in'].includes(booking.status)) throw fail(404, 'No open booking to take it off.');
+  if (booking.promo_code || booking.referral_coupon_id || booking.voucher_id) throw fail(409, 'This booking already has a coupon.');
+  let off = voucher.value;
+  if (voucher.kind === 'hour') {
+    const booked = booking.duration_hours - booking.bonus_hours;
+    if (booking.monthly_hour + voucher.value > booked) throw fail(400, 'The booking is shorter than the free hours.');
+    const rate = (booking.subtotal - booking.vr_amount) / booked;
+    const charged = booking.subtotal - booking.monthly_discount;
+    off = Math.round(rate * voucher.value * (1 - booking.tier_discount / charged));
+  } else if (booking.final_amount <= off) {
+    throw fail(400, `This coupon needs a booking above ₹${off}.`);
+  }
+  await db.transaction(async () => {
+    const held = await db.prepare(`UPDATE vouchers SET status = 'Reserved', booking_id = ? WHERE id = ? AND status = 'Open'`).run(booking.id, voucher.id);
+    if (held.changes !== 1) throw fail(409, 'That reward was just used.');
+    await db.prepare(`
+      UPDATE bookings SET voucher_id = ?, voucher_discount = ?, discount_applied = discount_applied + ?, final_amount = final_amount - ?
+      WHERE id = ?
+    `).run(voucher.id, off, off, off, booking.id);
+  });
+  return await db.prepare('SELECT * FROM bookings WHERE id = ?').get(booking.id);
+}
+
 async function markVoucherUsed(id, staffUserId) {
   const voucher = await db.prepare('SELECT * FROM vouchers WHERE id = ?').get(id);
+  if (voucher?.status === 'Reserved') throw fail(409, 'This voucher is already on a booking. It is used when that is paid.');
   if (!voucher || voucher.status !== 'Open') throw fail(404, 'Open voucher not found.');
   const timestamp = nowStamp();
   if (voucher.expires_at && voucher.expires_at <= timestamp) {
@@ -1262,7 +1427,19 @@ async function init() {
 }
 
 async function prepareDatabase() {
-  await db.script(fs.readFileSync(path.join(__dirname, 'schema.pg.sql'), 'utf8'));
+  await applySchema();
+
+  // The two launch rewards said they could not be combined with a member discount; now they can.
+  const newDetails = db.prepare('UPDATE loyalty_rewards SET details = ? WHERE id = ? AND details = ?');
+  await newDetails.run(REWARD_SEEDS[0].details, 'credit50', '₹50 off one standard PS5 or VR booking. Cannot be combined with tier discounts or promo codes.');
+  await newDetails.run(REWARD_SEEDS[1].details, 'hour', 'One complimentary hour on a standard booking. Cannot be combined with tier discounts or promo codes.');
+
+  // A tier follows from lifetime XP, so a new threshold applies to everyone at once.
+  const setTier = db.prepare('UPDATE users SET membership_tier = ? WHERE id = ?');
+  for (const member of await db.prepare('SELECT id, tier_points, membership_tier FROM users').all()) {
+    const tier = computeTier(member.tier_points);
+    if (tier !== member.membership_tier) await setTier.run(tier, member.id);
+  }
 
   // Avatars retired in the PS5-lineup refresh fall back to a current one.
   const setAvatar = db.prepare('UPDATE users SET avatar = ? WHERE id = ?');
@@ -1282,14 +1459,14 @@ async function prepareDatabase() {
   for (const member of missingReferralCodes) await setReferralCode.run(await newReferralCode(), member.id);
 
   const insertTournamentSeed = db.prepare(`
-    INSERT INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order, station, match_minutes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, 'PS5-01', 20)
+    INSERT INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order, team_size, station, match_minutes)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, ?, 'PS5-01', 20)
     ON CONFLICT DO NOTHING
   `);
   for (const tournament of TOURNAMENT_SEEDS) {
     await insertTournamentSeed.run(
       tournament.id, tournament.title, tournament.game, tournament.format, tournament.starts_at,
-      tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.sort
+      tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.sort, tournament.team_size
     );
   }
 
@@ -1299,13 +1476,13 @@ async function prepareDatabase() {
     const normalizeSeed = db.prepare(`
       UPDATE tournaments
       SET title = ?, game = ?, format = ?, starts_at = ?, entry_fee = ?, prize = ?, capacity = ?,
-        station = 'PS5-01', match_minutes = 20, accent = ?
+        team_size = ?, station = 'PS5-01', match_minutes = 20, accent = ?
       WHERE id = ? AND status = 'Open'
     `);
     for (const tournament of TOURNAMENT_SEEDS) {
       await normalizeSeed.run(
         tournament.title, tournament.game, tournament.format, tournament.starts_at,
-        tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.id
+        tournament.entry_fee, tournament.prize, tournament.capacity, tournament.team_size, tournament.accent, tournament.id
       );
     }
     await db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_seed_v2', 'done')").run();
@@ -1322,14 +1499,46 @@ async function prepareDatabase() {
     await db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_registrations_v1', 'done')").run();
   }
 
+  // Football and wrestling cups became 2v2. One that has not been drawn yet takes the same
+  // number of players as before, as half as many teams. Anyone already entered keeps their
+  // entry, but needs a partner before the desk can confirm it. A drawn cup plays out as it is.
+  if (!await db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_teams_v1'").get()) {
+    await db.transaction(async () => {
+      const undrawn = (await db.prepare(`
+        SELECT * FROM tournaments t
+        WHERE t.team_size = 1 AND t.status IN ('Open', 'Closed')
+          AND NOT EXISTS (SELECT 1 FROM tournament_matches m WHERE m.tournament_id = t.id)
+      `).all()).filter((tournament) => teamSizeFor(tournament.game) === 2);
+      for (const tournament of undrawn) {
+        const teams = Math.max(2, Math.floor(tournament.capacity / 2));
+        await db.prepare('UPDATE tournaments SET team_size = 2, capacity = ?, format = ? WHERE id = ?')
+          .run(teams, `Single elimination · ${teams} teams of 2`, tournament.id);
+        await db.prepare(`
+          UPDATE tournament_registrations SET status = 'Pending', approved_at = NULL, checked_in = 0
+          WHERE tournament_id = ? AND status = 'Approved'
+        `).run(tournament.id);
+      }
+      // A free pass to the next round used to be saved as a 2–0 win over nobody.
+      await db.exec(`
+        UPDATE tournament_matches SET status = 'Bye', score1 = NULL, score2 = NULL
+        WHERE status = 'Completed' AND (player1_registration_id IS NULL OR player2_registration_id IS NULL)
+          AND winner_registration_id IS NOT NULL
+          AND tournament_id IN (SELECT id FROM tournaments WHERE status != 'Completed')
+      `);
+      await db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_teams_v1', 'done')").run();
+    });
+  }
+
   const insertRewardSeed = db.prepare(`
-    INSERT INTO loyalty_rewards (id, label, cost, details, active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO loyalty_rewards (id, label, cost, details, kind, value, active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO NOTHING
   `);
   for (const reward of REWARD_SEEDS) {
     const timestamp = nowStamp();
-    await insertRewardSeed.run(reward.id, reward.label, reward.cost, reward.details, reward.active, timestamp, timestamp);
+    await insertRewardSeed.run(
+      reward.id, reward.label, reward.cost, reward.details, reward.kind || 'desk', reward.value || 0, reward.active, timestamp, timestamp
+    );
   }
 
   await db.prepare(`
@@ -1389,7 +1598,7 @@ function ticketText(booking) {
     `Status: ${booking.status}`,
     `${booking.hardware_name} · ${booking.session_type}`,
     `${booking.booking_date} at ${time12(booking.start_time)}`,
-    `Duration: ${booking.duration_hours}h`,
+    `Duration: ${hoursText(booking)}`,
     `Total: ₹${booking.final_amount}`
   ].join('\n');
 }
@@ -1397,6 +1606,7 @@ function ticketText(booking) {
 module.exports = {
   db,
   init,
+  prepareDatabase,
   state,
   isUniqueViolation,
   HARDWARE,
@@ -1409,6 +1619,9 @@ module.exports = {
   uniqueUsername,
   defaultAvatar,
   fail,
+  computeTier,
+  shiftDate,
+  teamSizeFor,
   todayISO,
   nowStamp,
   time12,
@@ -1428,6 +1641,8 @@ module.exports = {
   memberRewards,
   saveReward,
   markVoucherUsed,
+  applyVoucherAtDesk,
+  monthlyHoursUsed,
   expireOpenVouchers,
   loyaltySummary,
   createSession,
