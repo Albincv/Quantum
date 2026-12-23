@@ -256,7 +256,6 @@ export function ArenaClient() {
 
   const rounds = cup?.bracket.rounds ?? [];
   const hallOfFame = data?.hall_of_fame ?? [];
-  const leaderboard = data?.leaderboard ?? [];
 
   return (
     <>
@@ -666,27 +665,6 @@ export function ArenaClient() {
                     </ul>
                   )}
                 </div>
-
-                {leaderboard.length > 0 && (
-                  <div className="panel rounded-[1.75rem] p-5 sm:p-6">
-                    <div className="mb-4 flex items-center justify-between gap-3">
-                      <h2 className="text-subhead text-lg">XP leaders</h2>
-                      {user && data?.rank ? (
-                        <span className="text-xs text-fg-muted tnum">You&apos;re #{data.rank}</span>
-                      ) : null}
-                    </div>
-                    <ol className="flex flex-col">
-                      {leaderboard.map((row, idx) => (
-                        <li key={row.username} className="flex items-center gap-3 py-2">
-                          <span className="w-5 text-xs font-semibold text-fg-subtle tnum">{idx + 1}</span>
-                          <UserAvatar avatar={row.avatar} alt="" size={24} />
-                          <span className="min-w-0 flex-1 truncate text-sm text-fg">@{row.username}</span>
-                          <span className="text-xs text-fg-muted tnum">{row.tier_points} XP</span>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
               </div>
             </div>
           </section>

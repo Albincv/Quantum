@@ -450,18 +450,8 @@ app.post('/api/rewards/redeem', requireUser, async (req, res) => {
 
 app.get('/api/tournaments', async (req, res) => {
   const viewer = await userFromToken(tokenFrom(req));
-  const leaderboard = await db.prepare(`
-    SELECT username, name, avatar, membership_tier, tier_points
-    FROM users WHERE role = 'member'
-    ORDER BY tier_points DESC, created_at ASC, row_seq LIMIT 5
-  `).all();
-  const rank = viewer
-    ? (await db.prepare(`SELECT COUNT(*) + 1 AS rank FROM users WHERE role = 'member' AND tier_points > ?`).get(viewer.tier_points)).rank
-    : null;
   res.json({
     tournaments: await listTournaments(viewer?.id || null),
-    leaderboard,
-    rank,
     hall_of_fame: await hallOfFame()
   });
 });

@@ -365,14 +365,6 @@ export type HallOfFameEntry = {
 
 export type TournamentsResponse = {
   tournaments: TournamentSummary[];
-  leaderboard: Array<{
-    username: string;
-    name: string;
-    avatar: string;
-    membership_tier: string;
-    tier_points: number;
-  }>;
-  rank: number | null;
   hall_of_fame: HallOfFameEntry[];
 };
 

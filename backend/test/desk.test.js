@@ -95,3 +95,9 @@ test('a cup runs over the API, from the switch to the result', async () => {
   assert.equal(done.champion.username, 'cai');
   assert.equal(done.champion.partner.username, 'dee');
 });
+
+test('the public cup list has no ranking of members and their XP', async () => {
+  const { status, data } = await call('/tournaments', { token: '' });
+  assert.equal(status, 200);
+  assert.deepEqual(Object.keys(data).sort(), ['hall_of_fame', 'tournaments']);
+});
