@@ -5,6 +5,7 @@ import { startTilt, stopTilt } from "@/components/home/use-tilt";
 import { SmoothLink } from "@/components/smooth-scroll";
 import { formatTime12 } from "@/lib/format";
 import { gsap, prefersReducedMotion, ScrollTrigger } from "@/lib/gsap";
+import { setText } from "@/lib/set-text";
 import { evening, lensFor, SKY, STAGE, type SkyKey } from "./state";
 import type { EveningScene } from "./scene";
 
@@ -25,6 +26,14 @@ function rgba(a: number[], b: number[], t: number) {
     ? `rgb(${c[0].toFixed(0)} ${c[1].toFixed(0)} ${c[2].toFixed(0)} / ${c[3].toFixed(3)})`
     : `rgb(${c[0].toFixed(0)} ${c[1].toFixed(0)} ${c[2].toFixed(0)})`;
 }
+
+/** What shows the sky's own colour, by class. As the page moves: panes, and the
+ *  fixed things that follow the section under them. Then the members' dots,
+ *  which only their own section shows, and the dusk sections, which take it
+ *  for the gap round a focused button: those can wait for the scroll to rest. */
+const SKY_USERS = ["sky-pane", "follow-tone"];
+const SKY_DOTS = ["tier-dot"];
+const SKY_RESTS = ["tone-dusk"];
 
 /** "7:40 pm" from a decimal hour; 24 reads as 12:00 am. */
 function clock(hour: number) {
@@ -104,7 +113,10 @@ export function Evening() {
     let enterEnd = 0;
     const boxes: Record<(typeof ANCHORS)[number], Box | null> = { sign: null, ring: null, cup: null };
     let scene: EveningScene | null = null;
-    let vh = window.innerHeight;
+    /** The height of the canvas: the screen's, and on a phone the tallest it
+     *  gets, so its toolbar coming and going changes nothing (.evening-canvas). */
+    const tallest = () => host.current?.clientHeight || window.innerHeight;
+    let vh = tallest();
     let vw = root.clientWidth || window.innerWidth;
     /** How far the page scrolls, kept by measure(): reading it in update()
      *  would make the browser lay the page out again on every frame. */
@@ -112,19 +124,39 @@ export function Evening() {
     let lastClock = "";
     let lastUnder = "";
     // The sky's colours as last written: a value is written only when it
-    // changes. --sky sits on <html>, since the page's surfaces are tinted
-    // with it; every element inherits it, so a write there restyles the whole
-    // page, but in whole channels it changes only a few dozen times between
-    // two hours. The glow's colours fade continuously and only the horizon
-    // uses them, so they are written on the horizon, where a write restyles
-    // that one element.
+    // changes. Written on <html>, --sky would be inherited by every element
+    // and restyle the whole page each time, which a phone feels as a stutter,
+    // so it goes to the page's ground and to the few things that show it. The
+    // glow's colours are only the horizon's, and are written there.
+    const byClass = (names: string[]) => names.map((name) => document.getElementsByClassName(name));
+    const [skyUsers, skyDots, skyRests] = [SKY_USERS, SKY_DOTS, SKY_RESTS].map(byClass);
+    const giveSky = (to: HTMLCollectionOf<Element>[]) => {
+      for (const users of to) for (const el of users) (el as HTMLElement).style.setProperty("--sky", sky);
+    };
+    let sky = "";
+    let skyKept = "";
+    const keepSky = () => {
+      if (skyKept === sky) return;
+      skyKept = sky;
+      giveSky(skyDots);
+      giveSky(skyRests);
+    };
+    const paintGround = (value: string, members: boolean) => {
+      if (sky === value) return;
+      sky = value;
+      root.style.backgroundColor = value;
+      giveSky(skyUsers);
+      if (members) giveSky(skyDots);
+    };
     const glow = horizon.current ?? root;
     const skyVars: Record<string, string> = {};
-    const paintSky = (name: string, value: string, el: HTMLElement = root) => {
+    const paintGlow = (name: string, value: string) => {
       if (skyVars[name] === value) return;
       skyVars[name] = value;
-      el.style.setProperty(name, value);
+      glow.style.setProperty(name, value);
     };
+    /** The scroll clock is for wide screens; a phone never shows it. */
+    let railShown = true;
     const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     const themeBefore = themeMeta?.getAttribute("content");
     const tall = window.matchMedia(TALL);
@@ -156,7 +188,7 @@ export function Evening() {
     startTilt();
 
     const measure = () => {
-      vh = window.innerHeight;
+      vh = tallest();
       vw = root.clientWidth || window.innerWidth;
       const y = window.scrollY;
       sections = Array.from(document.querySelectorAll<HTMLElement>("[data-sky]"))
@@ -212,6 +244,7 @@ export function Evening() {
 
       // Each chapter's tick sits where the clock's dot will be once you are there.
       scrollMax = Math.max(1, root.scrollHeight - vh);
+      railShown = (clockDot.current?.getClientRects().length ?? 0) > 0;
       CHAPTERS.forEach((chapter, i) => {
         const tick = ticks.current[i];
         const section = sections.find((s) => s.key === chapter.key);
@@ -244,10 +277,10 @@ export function Evening() {
       const b = SKY[sections[to].key];
       const e = smooth(t);
 
-      paintSky("--sky", rgba(hex(a.sky), hex(b.sky), e));
-      paintSky("--horizon", rgba(a.horizon, b.horizon, e), glow);
-      paintSky("--zenith", rgba(a.zenith, b.zenith, e), glow);
-      paintSky("--sun", rgba(a.sun, b.sun, e), glow);
+      paintGround(rgba(hex(a.sky), hex(b.sky), e), sections[from].key === "members" || sections[to].key === "members");
+      paintGlow("--horizon", rgba(a.horizon, b.horizon, e));
+      paintGlow("--zenith", rgba(a.zenith, b.zenith, e));
+      paintGlow("--sun", rgba(a.sun, b.sun, e));
 
       // The header, and the browser's own bar, follow the section under them.
       const under = sections.find((s) => y + 36 >= s.top && y + 36 < s.bottom) ?? sections[0];
@@ -342,17 +375,18 @@ export function Evening() {
         const rest = tall.matches ? [50, 30] : [70, 56];
         const over = smooth(clamp01((enter - 0.45) / 0.55));
         const at = [sunBox.x * 100, (sunBox.y + sunBox.h * 0.6 * evening.set) * 100].map((v, k) => lerp(v, rest[k], over));
-        paintSky("--sun-at", `${at[0].toFixed(1)}% ${at[1].toFixed(1)}%`, glow);
+        paintGlow("--sun-at", `${at[0].toFixed(1)}% ${at[1].toFixed(1)}%`);
       }
 
       // The scroll clock: the evening's hour at this point of the page.
+      if (!railShown) return;
       const here = sections[i];
       const after = sections[i + 1];
       const within = clamp01((focus - here.top) / Math.max(1, (after?.top ?? here.bottom) - here.top));
       const hour = lerp(SKY[here.key].hour, after ? SKY[after.key].hour : SKY[here.key].hour + 0.99, within);
       const text = clock(Math.min(hour, 24));
       if (text !== lastClock && clockText.current) {
-        clockText.current.textContent = text;
+        setText(clockText.current, text);
         lastClock = text;
       }
       if (clockDot.current) clockDot.current.style.transform = `translateY(${(clamp01(y / scrollMax) * 100).toFixed(2)}%)`;
@@ -360,6 +394,8 @@ export function Evening() {
 
     measure();
     update();
+    keepSky();
+    ScrollTrigger.addEventListener("scrollEnd", keepSky);
     const trigger = ScrollTrigger.create({
       start: 0,
       end: "max",
@@ -377,10 +413,11 @@ export function Evening() {
       update();
     });
     if (main) resized.observe(main);
-    // ScrollTrigger leaves a phone's toolbar coming and going alone; the
-    // screen's height still changes, so measure again here.
+    // A phone's toolbar coming and going is a resize too, one that leaves the
+    // canvas and the page as they were: nothing to do.
     let resizeFrame = 0;
     const onResize = () => {
+      if (tallest() === vh && (root.clientWidth || window.innerWidth) === vw) return;
       scene?.resize();
       cancelAnimationFrame(resizeFrame);
       resizeFrame = requestAnimationFrame(() => {
@@ -398,7 +435,7 @@ export function Evening() {
     // Where the pointer is, for the points that part round it.
     const aim = (event: PointerEvent) => {
       evening.pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
-      evening.pointer.y = -((event.clientY / window.innerHeight) * 2 - 1);
+      evening.pointer.y = -((event.clientY / vh) * 2 - 1);
       evening.pointer.seen = true;
     };
 
@@ -420,7 +457,7 @@ export function Evening() {
       // A tap on the hero sends a ring out through its points.
       if (target.closest("[data-ripple]")) {
         evening.ripple.x = (event.clientX / window.innerWidth) * 2 - 1;
-        evening.ripple.y = -((event.clientY / window.innerHeight) * 2 - 1);
+        evening.ripple.y = -((event.clientY / vh) * 2 - 1);
         evening.ripple.at = performance.now();
       }
       const orbit = target.closest("[data-orbit]");
@@ -468,7 +505,7 @@ export function Evening() {
       }
       // The room follows the finger: a drag across the window turns the head
       // by about as much as the view is wide.
-      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      const aspect = window.innerWidth / Math.max(1, vh);
       const across = 2 * Math.atan(Math.tan((lensFor(aspect) * Math.PI) / 360) * aspect);
       const perPx = (across * TURN_GAIN) / Math.max(320, window.innerWidth);
       evening.turn.yaw = drag.from + (event.clientX - drag.x) * perPx;
@@ -537,6 +574,7 @@ export function Evening() {
     return () => {
       cancelled = true;
       trigger.kill();
+      ScrollTrigger.removeEventListener("scrollEnd", keepSky);
       resized.disconnect();
       window.clearTimeout(markOpened);
       for (const type of SKIP_ON) window.removeEventListener(type, skip);
@@ -558,7 +596,8 @@ export function Evening() {
       if (tick) gsap.ticker.remove(tick);
       scene?.dispose();
       delete root.dataset.tone;
-      root.style.removeProperty("--sky");
+      root.style.removeProperty("background-color");
+      for (const users of [...skyUsers, ...skyDots, ...skyRests]) for (const el of users) (el as HTMLElement).style.removeProperty("--sky");
       glow.style.removeProperty("--horizon");
       glow.style.removeProperty("--zenith");
       glow.style.removeProperty("--sun");

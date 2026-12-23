@@ -13,10 +13,13 @@ type ScrollOptions = { offset?: number; duration?: number; immediate?: boolean; 
 type SmoothScrollValue = {
   /** Scrolls the page to an element, a selector ("#room") or a pixel offset. */
   scrollTo: (target: ScrollTarget, options?: ScrollOptions) => void;
+  /** Whether a glide is on its way. */
+  gliding: () => boolean;
 };
 
 const SmoothScrollContext = createContext<SmoothScrollValue>({
   scrollTo: () => {},
+  gliding: () => false,
 });
 
 const easeOutExpo = (t: number) => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t));
@@ -26,6 +29,50 @@ function pageLocked() {
   const html = document.documentElement.style;
   const body = document.body.style;
   return /hidden|clip/.test(`${html.overflow} ${html.overflowY} ${body.overflow} ${body.overflowY}`);
+}
+
+/**
+ * Where Lenis listens. The wheel is its own, as ever. Touch is the phone's,
+ * whose own scrolling is smooth already, but Lenis asks to be able to cancel
+ * every touch, so the phone waits for the page's code before each one moves
+ * anything. Here it hears touches without holding them up: a finger still
+ * stops a glide. Only while a dialog has locked the page can it cancel them.
+ */
+function touchesUnheld(gliding: () => boolean) {
+  const touch = new Map<string, { own: EventListener; passive: EventListener }>();
+  let held = false;
+  const hold = (on: boolean) => {
+    if (held === on) return;
+    held = on;
+    for (const [type, { own, passive }] of touch) {
+      if (on) {
+        window.removeEventListener(type, passive);
+        window.addEventListener(type, own, { passive: false });
+      } else {
+        window.removeEventListener(type, own);
+        window.addEventListener(type, passive, { passive: true });
+      }
+    }
+  };
+  const target = {
+    addEventListener(type: string, listener: EventListener, options?: AddEventListenerOptions) {
+      if (!type.startsWith("touch")) return window.addEventListener(type, listener, options);
+      // Where a touch starts is always noted, so its first move has a direction.
+      const passive: EventListener = (event) => {
+        if (type === "touchstart" || gliding()) listener(event);
+      };
+      touch.set(type, { own: listener, passive });
+      window.addEventListener(type, passive, { passive: true });
+    },
+    removeEventListener(type: string, listener: EventListener, options?: EventListenerOptions) {
+      const both = touch.get(type);
+      if (!both) return window.removeEventListener(type, listener, options);
+      window.removeEventListener(type, both.own);
+      window.removeEventListener(type, both.passive);
+      touch.delete(type);
+    },
+  };
+  return { target: target as unknown as Window, hold };
 }
 
 /**
@@ -43,7 +90,9 @@ export function SmoothScroll({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (prefersReducedMotion()) return;
 
+    const touches = touchesUnheld(() => lenisRef.current?.isScrolling === "smooth");
     const lenis = new Lenis({
+      eventsTarget: touches.target,
       lerp: 0.11,
       smoothWheel: true,
       allowNestedScroll: true,
@@ -59,7 +108,12 @@ export function SmoothScroll({ children }: { children: ReactNode }) {
     gsap.ticker.lagSmoothing(0);
 
     // Base UI locks the page with inline overflow styles; follow them.
-    const sync = () => (pageLocked() ? lenis.stop() : lenis.start());
+    const sync = () => {
+      const locked = pageLocked();
+      touches.hold(locked);
+      if (locked) lenis.stop();
+      else lenis.start();
+    };
     const observer = new MutationObserver(sync);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     observer.observe(document.body, { attributes: true, attributeFilter: ["style"] });
@@ -102,7 +156,9 @@ export function SmoothScroll({ children }: { children: ReactNode }) {
     options.onComplete?.();
   }, []);
 
-  const value = useMemo(() => ({ scrollTo }), [scrollTo]);
+  const gliding = useCallback(() => lenisRef.current?.isScrolling === "smooth", []);
+
+  const value = useMemo(() => ({ scrollTo, gliding }), [scrollTo, gliding]);
   return <SmoothScrollContext.Provider value={value}>{children}</SmoothScrollContext.Provider>;
 }
 

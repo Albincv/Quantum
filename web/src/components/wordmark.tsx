@@ -1,11 +1,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import qgLogo from "@/assets/qg-logo.png";
+import qgLogo from "@/assets/qg-mark.webp";
 
 /**
- * The QG monogram. The artwork is a transparent PNG with its own glow, so it
- * sits on any surface; size it with a `size-*` class.
+ * The QG monogram. The artwork is transparent with its own glow, so it sits on
+ * any surface; size it with a `size-*` class, up to size-16: it is
+ * assets/qg-logo.png made 192 pixels wide, sharp there on any phone.
  */
 export function BrandMark({
   className,

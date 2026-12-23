@@ -25,7 +25,7 @@ export function useSteps(
   const [step, setStep] = useState(0);
   const trigger = useRef<ScrollTrigger | null>(null);
   const progress = useRef(onProgress);
-  const { scrollTo } = useSmoothScroll();
+  const { scrollTo, gliding } = useSmoothScroll();
 
   useEffect(() => {
     progress.current = onProgress;
@@ -51,7 +51,9 @@ export function useSteps(
     read(made);
 
     const onEnd = () => {
-      if (!settle || prefersReducedMotion() || !made.isActive) return;
+      // A glide passing through is going somewhere else: a slow phone can miss
+      // enough frames of it to look like the scroll came to rest here.
+      if (!settle || gliding() || prefersReducedMotion() || !made.isActive) return;
       const s = made.progress * last;
       const part = s - Math.floor(s);
       if (part < 0.2 || part > 0.8) return;
@@ -63,7 +65,7 @@ export function useSteps(
       made.kill();
       trigger.current = null;
     };
-  }, [track, stage, steps, settle, scrollTo]);
+  }, [track, stage, steps, settle, scrollTo, gliding]);
 
   const go = useCallback(
     (i: number, duration = 1.2) => {

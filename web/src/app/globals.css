@@ -704,6 +704,16 @@
     transition: opacity 1.2s var(--ease-out-expo);
   }
 
+  /* As tall as the screen gets, so a phone's toolbar sliding away doesn't
+     resize what is drawn here in the middle of a scroll. */
+  @supports (height: 100lvh) {
+    .evening-canvas,
+    .sky-horizon {
+      bottom: auto;
+      height: 100lvh;
+    }
+  }
+
   .evening-canvas[data-ready] {
     opacity: 1;
   }
@@ -903,6 +913,10 @@
     inset: -4px;
     border-radius: 9999px;
     border: 1.5px solid currentColor;
+  }
+
+  /* Only while it shows: off screen it would still cost every frame. */
+  .scene-spot[data-shown] .scene-spot-dot::after {
     animation: pulse-ring 2.4s var(--ease-out-expo) infinite;
   }
 
@@ -1675,15 +1689,16 @@
       linear-gradient(#000 0 0);
   }
 
-  /* The tier rail: a dot per tier on a line; the marker rides the scroll
-     (--p, 0 to 1, from members.tsx) from the first dot to the last. */
+  /* The tier rail: a dot per tier on a line; the marker rides the scroll from
+     the first dot to the last, and the line fills behind it (members.tsx
+     moves both). */
   .tier-rail {
     --dot: 0.875rem;
     position: relative;
   }
 
   .tier-rail::before,
-  .tier-rail::after {
+  .tier-line {
     content: "";
     position: absolute;
     top: calc(var(--dot) / 2 - 1px);
@@ -1698,17 +1713,29 @@
     background: rgb(var(--star-rgb) / 0.14);
   }
 
-  .tier-rail::after {
+  .tier-line {
     background: linear-gradient(90deg, rgb(var(--lamp-rgb) / 0.35), var(--color-lamp));
-    transform: scaleX(var(--p, 0));
+    transform: scaleX(0);
     transform-origin: 0 50%;
+  }
+
+  /* As wide as the line, so moving it by its own width takes the marker, at
+     its right end, from the first dot to the last. It comes in from the left:
+     to the right it would make a phone's page wider than its screen. */
+  .tier-track {
+    position: absolute;
+    top: calc(var(--dot) / 2);
+    left: calc(12.5% - 75%);
+    z-index: 2;
+    width: 75%;
+    height: 0;
+    pointer-events: none;
   }
 
   .tier-marker {
     position: absolute;
-    top: calc(var(--dot) / 2);
-    left: calc(12.5% + var(--p, 0) * 75%);
-    z-index: 2;
+    top: 0;
+    left: 100%;
     width: 1.5rem;
     height: 1.5rem;
     translate: -50% -50%;

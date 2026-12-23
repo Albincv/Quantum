@@ -7,6 +7,7 @@ import { useAuth } from "@/components/auth-provider";
 import { evening } from "@/components/evening/state";
 import { useLineReveal } from "@/components/motion/reveal";
 import { gsap, prefersReducedMotion } from "@/lib/gsap";
+import { setText } from "@/lib/set-text";
 import { TIERS, XP_PER_FIFTH_BOOKING, XP_PER_HOUR } from "@/lib/data";
 import { PassCard } from "@/components/account/membership-card";
 import { skinOf, SKINS } from "@/components/account/pass-art";
@@ -25,7 +26,8 @@ export function Members() {
   const root = useRef<HTMLElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const rail = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
   const offFigure = useRef<HTMLSpanElement>(null);
   const xpFigure = useRef<HTMLSpanElement>(null);
   const figures = useRef({ off: 0, xp: 0 });
@@ -33,7 +35,10 @@ export function Members() {
   const { ready, user, openAuth, openPass } = useAuth();
   const { step, go } = useSteps(track, stage, TIERS.length, {
     settle: true,
-    onProgress: (progress) => rail.current?.style.setProperty("--p", progress.toFixed(4)),
+    onProgress: (progress) => {
+      if (line.current) line.current.style.transform = `scaleX(${progress.toFixed(4)})`;
+      if (marker.current) marker.current.style.transform = `translateX(${(progress * 100).toFixed(2)}%)`;
+    },
   });
   useLineReveal(root);
 
@@ -44,8 +49,8 @@ export function Members() {
     const now = figures.current;
     const to = { off: TIERS[step].discount, xp: TIERS[step].xp };
     const write = () => {
-      if (offFigure.current) offFigure.current.textContent = String(Math.round(now.off));
-      if (xpFigure.current) xpFigure.current.textContent = Math.round(now.xp).toLocaleString("en-IN");
+      setText(offFigure.current, String(Math.round(now.off)));
+      setText(xpFigure.current, Math.round(now.xp).toLocaleString("en-IN"));
     };
     const moved = lastStep.current !== null && lastStep.current !== step;
     lastStep.current = step;
@@ -136,8 +141,11 @@ export function Members() {
               </div>
 
               {/* The tiers in a row; the marker rides the scroll between them. */}
-              <div ref={rail} className="tier-rail mt-7 short:mt-5 wide:mt-10">
-                <span aria-hidden="true" className="tier-marker" />
+              <div className="tier-rail mt-7 short:mt-5 wide:mt-10">
+                <span ref={line} aria-hidden="true" className="tier-line" />
+                <span ref={marker} aria-hidden="true" className="tier-track">
+                  <span className="tier-marker" />
+                </span>
                 <ol aria-label="Member tiers" className="relative grid grid-cols-4">
                   {TIERS.map((t, i) => (
                     <li key={t.name} className="flex">

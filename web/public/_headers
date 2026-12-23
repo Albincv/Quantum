@@ -1,0 +1,4 @@
+# Read by Cloudflare. The names of these files change whenever what is in them
+# does, so a phone can keep them and not ask again on its next visit.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable

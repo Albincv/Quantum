@@ -557,8 +557,11 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
   let width = 1;
   let height = 1;
   const resize = () => {
-    width = Math.max(1, host.clientWidth);
-    height = Math.max(1, host.clientHeight);
+    const w = Math.max(1, host.clientWidth);
+    const h = Math.max(1, host.clientHeight);
+    if (w === width && h === height) return;
+    width = w;
+    height = h;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     // Smaller points on a phone, where the cloud is drawn smaller too.
@@ -904,7 +907,10 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
         else delete el.dataset.edge;
       }
       const visible = shown > 0.02 ? "visible" : "hidden";
-      if (el.style.visibility !== visible) el.style.visibility = visible;
+      if (el.style.visibility !== visible) {
+        el.style.visibility = visible;
+        el.toggleAttribute("data-shown", shown > 0.02);
+      }
       el.style.opacity = shown.toFixed(3);
     }
 
@@ -920,6 +926,7 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
       el.style.visibility = "hidden";
       el.style.opacity = "0";
       delete el.dataset.edge;
+      delete el.dataset.shown;
     }
   };
 

@@ -190,7 +190,14 @@ export function Games() {
     const el = deck.current;
     if (!el || prefersReducedMotion()) return;
     const lean = { x: 0, y: 0 };
+    let leaning: HTMLElement | null = null;
     let running = false;
+    /** The lean belongs to the front card: written on the deck, it would
+     *  restyle all ten of them on every frame. */
+    const level = () => {
+      for (const name of ["--lx", "--ly", "--rx", "--ry"]) leaning?.style.removeProperty(name);
+      leaning = null;
+    };
     const tick = (time: number, delta: number) => {
       const d = drag.current;
       const at = hover.current;
@@ -201,10 +208,16 @@ export function Games() {
       const k = 1 - Math.exp(-delta / 1000 / LEAN.ease);
       lean.x += (clamp(x, -1, 1) - lean.x) * k;
       lean.y += (clamp(y, -1, 1) - lean.y) * k;
-      el.style.setProperty("--lx", lean.x.toFixed(4));
-      el.style.setProperty("--ly", lean.y.toFixed(4));
-      el.style.setProperty("--ry", `${(lean.x * LEAN.y).toFixed(3)}deg`);
-      el.style.setProperty("--rx", `${(-lean.y * LEAN.x).toFixed(3)}deg`);
+      const card = cards.current[frontRef.current];
+      if (card !== leaning) {
+        level();
+        leaning = card;
+      }
+      if (!card) return;
+      card.style.setProperty("--lx", lean.x.toFixed(4));
+      card.style.setProperty("--ly", lean.y.toFixed(4));
+      card.style.setProperty("--ry", `${(lean.x * LEAN.y).toFixed(3)}deg`);
+      card.style.setProperty("--rx", `${(-lean.y * LEAN.x).toFixed(3)}deg`);
     };
     const io = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting === running) return;
@@ -216,6 +229,7 @@ export function Games() {
     return () => {
       io.disconnect();
       gsap.ticker.remove(tick);
+      level();
     };
   }, []);
 

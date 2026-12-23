@@ -128,6 +128,11 @@ export function PassCard({
     let spin: ReturnType<typeof gsap.to> | null = null;
     let sweep: ReturnType<typeof gsap.to> | null = null;
     let painted = "";
+    // The light moves over the materials only; on the whole card it would
+    // restyle its words and its code on every frame too.
+    // Only over the one that shows, and the last one while the new comes in.
+    const materials = body.getElementsByClassName("pass-art");
+    const seenAt = new Map<Element, number>();
 
     const paint = () => {
       const transform = `rotateX(${m.rx.toFixed(2)}deg) rotateY(${(m.ry + m.flip).toFixed(2)}deg)`;
@@ -136,8 +141,15 @@ export function PassCard({
       painted = transform + lx;
       body.style.transform = transform;
       // The light moves over the material with the lean.
-      body.style.setProperty("--lx", lx);
-      body.style.setProperty("--ly", (-m.rx / LEAN_X).toFixed(3));
+      const ly = (-m.rx / LEAN_X).toFixed(3);
+      const at = performance.now();
+      for (const el of materials) {
+        if (el.classList.contains("pass-art-back")) continue;
+        if (el.hasAttribute("data-on")) seenAt.set(el, at);
+        else if (at - (seenAt.get(el) ?? -Infinity) > 1000) continue;
+        (el as HTMLElement).style.setProperty("--lx", lx);
+        (el as HTMLElement).style.setProperty("--ly", ly);
+      }
     };
 
     const turn = (dir: 1 | -1) => {
