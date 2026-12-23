@@ -23,7 +23,7 @@ function joined(items: string[]) {
 
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-const FOUR_PLAYER = GAMES.filter((game) => game.players.endsWith("4")).map((game) => game.title);
+const FOUR_PLAYER = GAMES.filter((game) => game.maxPlayers === 4).map((game) => game.title);
 
 type Stop = {
   name: string;
@@ -148,7 +148,7 @@ export function Room() {
             data-dock-hide
             className="wrap pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-8 wide:pb-0"
           >
-            <div className="sky-pane mx-auto max-w-[40rem] rounded-[1.75rem] p-4 ring-1 ring-hairline sm:p-5 wide:mx-0 wide:max-w-[27rem] wide:p-6 xl:max-w-[29rem]">
+            <div className="sky-pane metal-edge relative mx-auto max-w-[40rem] rounded-[1.75rem] p-4 sm:p-5 wide:mx-0 wide:max-w-[27rem] wide:p-6 xl:max-w-[29rem]">
               {/* Every caption shares one cell, so the dock keeps its height. */}
               <div className="grid">
                 <div data-state={state(0)} className="walk-caption col-start-1 row-start-1 flex flex-col">

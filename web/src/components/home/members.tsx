@@ -1,25 +1,23 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { QrCode } from "lucide-react";
 import { cn } from "cn";
 import { useAuth } from "@/components/auth-provider";
 import { evening } from "@/components/evening/state";
 import { useLineReveal } from "@/components/motion/reveal";
-import { fetchQrSvg } from "@/lib/api";
 import { gsap, prefersReducedMotion } from "@/lib/gsap";
 import { TIERS, XP_PER_FIFTH_BOOKING, XP_PER_HOUR } from "@/lib/data";
-import { PassStage, type Skin } from "./pass-stage";
+import { PassCard } from "@/components/account/membership-card";
+import { skinOf, SKINS } from "@/components/account/pass-art";
+import { useMemberQr } from "@/components/account/use-member-qr";
 import { useSteps } from "./use-steps";
-
-/** The pass's dress for each tier, in TIERS order. */
-const SKINS: Skin[] = ["rookie", "gamer", "elite", "legend"];
 
 /**
  * Nine o'clock: membership, as a level-up. A tall section whose stage sticks
  * while you scroll through the four tiers, one step each: the pass changes
- * its dress, the discount and the XP it takes count up, and the stars behind
- * brighten once. The pass itself can be turned over (pass-stage.tsx), and a
+ * its material, the discount and the XP it takes count up, and the stars behind
+ * brighten once. The pass itself can be turned over (membership-card.tsx), and a
  * tier on the rail is a tap away. A member sees their own name and code on
  * it, "You're here" under their tier, and "Preview" on any other.
  */
@@ -33,28 +31,13 @@ export function Members() {
   const figures = useRef({ off: 0, xp: 0 });
   const lastStep = useRef<number | null>(null);
   const { ready, user, openAuth, openPass } = useAuth();
-  const [qr, setQr] = useState<{ id: string; svg: string } | null>(null);
   const { step, go } = useSteps(track, stage, TIERS.length, {
     settle: true,
     onProgress: (progress) => rail.current?.style.setProperty("--p", progress.toFixed(4)),
   });
   useLineReveal(root);
 
-  const userId = user?.id ?? null;
-  useEffect(() => {
-    if (!userId || qr?.id === userId) return;
-    let active = true;
-    fetchQrSvg("/api/me/qr")
-      .then((svg) => {
-        if (active) setQr({ id: userId, svg });
-      })
-      .catch(() => {
-        if (active) setQr({ id: userId, svg: "" });
-      });
-    return () => {
-      active = false;
-    };
-  }, [userId, qr?.id]);
+  const qrSvg = useMemberQr(user?.id ?? null);
 
   // A new tier: its figures count up from the last, and the stars brighten.
   useLayoutEffect(() => {
@@ -81,7 +64,6 @@ export function Members() {
 
   const tier = TIERS[step];
   const mine = user ? TIERS.findIndex((t) => t.name === user.membership_tier) : -1;
-  const qrSvg = user && qr?.id === user.id ? qr.svg : "";
 
   return (
     <section ref={root} id="membership" data-sky="members" aria-labelledby="members-title" className="chapter-anchor relative">
@@ -101,9 +83,15 @@ export function Members() {
           className="sticky top-0 flex h-svh flex-col justify-center pt-(--header-h) pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-10"
         >
           <div className="wrap grid w-full grid-cols-1 gap-y-6 short:gap-y-4 wide:grid-cols-12 wide:items-center wide:gap-x-10">
-            <PassStage
+            <PassCard
+              size={cn(
+                "w-[max(13rem,min(86vw,24rem,calc((100svh-28rem)*1.586)))]",
+                "md:w-[max(13rem,min(70vw,28rem,calc((100svh-28rem)*1.586)))]",
+                "wide:w-[min(32rem,40vw,calc((100svh-9rem)*1.586))]",
+              )}
+              skins={SKINS}
               className="wide:col-span-6 wide:col-start-7 wide:row-start-1"
-              skin={SKINS[step]}
+              skin={skinOf(tier.name)}
               guest={!user}
               preview={mine >= 0 && mine !== step}
               face={
@@ -126,7 +114,7 @@ export function Members() {
                   <p className="text-figure shrink-0 text-[3.25rem] leading-[0.85] text-lamp wide:text-[clamp(3.5rem,1rem+3.6vw,5.75rem)]">
                     <span ref={offFigure}>0</span>%
                   </p>
-                  <p className="max-w-[21ch] text-[0.9375rem] leading-snug text-fg-muted wide:text-[1.0625rem]">
+                  <p className="max-w-[21ch] text-[0.9375rem] leading-snug text-fg-muted short:max-w-none short:text-[0.8125rem] wide:text-[1.0625rem]">
                     {step === 0 ? (
                       "off as a Rookie, where everyone starts."
                     ) : (
@@ -138,8 +126,13 @@ export function Members() {
                         XP.
                       </>
                     )}
+                    <span className="hidden text-fg short:inline"> {tier.perk}</span>
                   </p>
                 </div>
+                {/* Two lines are kept for it, so the rail below stays put. */}
+                <p key={tier.perk} className="stretch-in mt-4 min-h-[2.75em] max-w-[36ch] text-[0.9375rem] leading-snug text-fg short:hidden wide:mt-6 wide:text-[1.0625rem]">
+                  {tier.perk}
+                </p>
               </div>
 
               {/* The tiers in a row; the marker rides the scroll between them. */}
@@ -158,7 +151,7 @@ export function Members() {
                         <span aria-hidden="true" className="tier-dot" />
                         <span className="tier-stop-name mt-3 text-[0.8125rem] leading-tight font-medium">{t.name}</span>
                         <span className="sr-only">
-                          {t.discount === 0 ? ", no discount, where everyone starts" : `, ${t.discount}% off every booking, from ${t.xp} XP`}
+                          {t.discount === 0 ? ", no discount, where everyone starts" : `, ${t.discount}% off every booking, from ${t.xp} XP`}. {t.perk}
                         </span>
                         {i === mine ? (
                           <span className="mt-1 text-[0.75rem] leading-tight text-lamp-soft">You&apos;re here</span>

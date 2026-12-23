@@ -3,6 +3,7 @@
 import { CalendarClock, Ticket } from "lucide-react";
 import { Badge, statusVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { savingsLine } from "@/components/booking/savings";
 import type { ApiBooking } from "@/lib/api";
 import { endTimeFromStart, formatDateLabel, formatTime12, formatTimeRange12, inr } from "@/lib/format";
 
@@ -56,6 +57,9 @@ export function BookingRow({
               {formatTimeRange12(booking.start_time, endTimeFromStart(booking.start_time, booking.duration_hours))}
             </span>
             <span>{inr(booking.final_amount)}</span>
+            {booking.discount_applied > 0 || booking.bonus_hours ? (
+              <span className="text-lamp-soft">{savingsLine(booking)}</span>
+            ) : null}
             <span className="text-xs tracking-[0.06em] text-fg-subtle tnum">{booking.booking_reference}</span>
           </p>
         </div>

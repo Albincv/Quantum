@@ -3,8 +3,11 @@
 import type { CSSProperties, RefObject } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
+import { cn } from "cn";
+import { MembershipCard } from "@/components/account/membership-card";
 import { SmoothLink } from "@/components/smooth-scroll";
 import { Wordmark } from "@/components/wordmark";
+import type { ApiUser } from "@/lib/api";
 import { LOUNGE } from "@/lib/data";
 
 type NavItem = { href: string; label: string };
@@ -12,13 +15,14 @@ type NavItem = { href: string; label: string };
 /**
  * The phone menu: night comes down over the page. The places are set large
  * and wide, one under the other; booking and the account sit at the bottom,
- * within reach of a thumb.
+ * within reach of a thumb. A member sees their pass first, which turns over to
+ * their check-in code, and the places in two columns under it.
  */
 export function MobileMenu({
   open,
   onOpenChange,
   nav,
-  signedIn,
+  user,
   onAccount,
   onBook,
   returnFocus,
@@ -26,7 +30,8 @@ export function MobileMenu({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   nav: readonly NavItem[];
-  signedIn: boolean;
+  /** The member, once signed in. */
+  user: ApiUser | null;
   onAccount: () => void;
   onBook: () => void;
   /** Where focus goes when the menu closes: the button that opened it. */
@@ -59,14 +64,24 @@ export function MobileMenu({
             </Dialog.Close>
           </div>
 
-          <nav aria-label="Mobile" className="wrap relative mt-auto pt-10">
-            <ul className="flex flex-col">
+          {user ? (
+            <section aria-label="Membership pass" className="wrap menu-item relative mt-auto pt-4" style={step(0)}>
+              <MembershipCard user={user} control={false} size="w-full max-w-[24rem]" />
+              <p className="mt-3 text-center text-[0.8125rem] text-fg-subtle">Tap your pass for your check-in code.</p>
+            </section>
+          ) : null}
+
+          <nav aria-label="Mobile" className={cn("wrap relative", user ? "my-auto py-5" : "mt-auto pt-10")}>
+            <ul className={user ? "grid grid-flow-col grid-cols-2 grid-rows-3" : "flex flex-col"}>
               {nav.map((item, i) => (
                 <li key={item.href} className="menu-item" style={step(i)}>
                   <SmoothLink
                     href={item.href}
                     onClick={close}
-                    className="flex min-h-14 items-center text-[2.625rem] leading-none font-light tracking-[-0.045em] text-fg outline-none transition-colors [font-stretch:125%] hover:text-lamp-soft focus-visible:text-lamp-soft"
+                    className={cn(
+                      "flex items-center leading-none font-light tracking-[-0.045em] text-fg outline-none transition-colors [font-stretch:125%] hover:text-lamp-soft focus-visible:text-lamp-soft",
+                      user ? "min-h-12 text-[1.75rem]" : "min-h-14 text-[2.625rem]",
+                    )}
                   >
                     {item.label}
                   </SmoothLink>
@@ -76,7 +91,10 @@ export function MobileMenu({
           </nav>
 
           <div
-            className="wrap menu-item relative flex shrink-0 flex-col gap-3 pt-10 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+            className={cn(
+              "wrap menu-item relative grid shrink-0 gap-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]",
+              user ? "grid-cols-[1.4fr_1fr] pt-0" : "pt-10",
+            )}
             style={step(nav.length)}
           >
             <button
@@ -95,11 +113,19 @@ export function MobileMenu({
                 close();
                 onAccount();
               }}
-              className="btn-outline inline-flex h-12 items-center justify-center rounded-full px-6 text-[0.9375rem] outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className={cn(
+                "btn-outline inline-flex items-center justify-center rounded-full px-4 text-[0.9375rem] outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                user ? "h-14" : "h-12",
+              )}
             >
-              {signedIn ? "Your account" : "Sign in or create an account"}
+              {user ? "Your account" : "Sign in or create an account"}
             </button>
-            <p className="mt-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 text-[0.8125rem] text-fg-subtle">
+            <p
+              className={cn(
+                "flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 text-[0.8125rem] text-fg-subtle",
+                user ? "col-span-2 mt-1" : "mt-4",
+              )}
+            >
               <span className="tnum">Open {LOUNGE.hours[0].value}</span>
               <a href={LOUNGE.phoneHref} className="text-fg-muted tnum underline-offset-4 hover:underline">
                 {LOUNGE.phone}

@@ -6,8 +6,7 @@ import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import { useLineReveal } from "@/components/motion/reveal";
 import { apiFetch, type TournamentSummary, type TournamentsResponse } from "@/lib/api";
-import { CUP_FALLBACK } from "@/lib/data";
-import { formatStampLabel12, inr } from "@/lib/format";
+import { cupWhen, inr } from "@/lib/format";
 import { Countdown, stampTime } from "./countdown";
 
 /** The most seats a bracket is drawn for; past it the seats stand in rows. */
@@ -48,27 +47,28 @@ function bracketLines(seats: number): Line[] {
   return lines;
 }
 
-const isBracket = (seats: number, format: string) =>
-  seats >= 2 && seats <= MAX_BRACKET && (seats & (seats - 1)) === 0 && /elimination/i.test(format);
+const isBracket = (seats: number) => seats >= 2 && seats <= MAX_BRACKET && (seats & (seats - 1)) === 0;
 
 /**
- * Ten o'clock: this month's cup. The particles become the trophy in the space
- * kept for it (data-anchor="cup"), and the bracket climbs to it from the
- * seats, lit where a player has taken one. Beside it: the time left to the
- * start, ticking while it is on screen, the facts, and the way in.
+ * Ten o'clock: the cup that is on. The particles become the trophy in the
+ * space kept for it (data-anchor="cup"), and the bracket climbs to it from the
+ * seats, lit where a player or a team has taken one. Beside it: the time left
+ * to the start, if the desk has set one to count down to, the facts, and the
+ * way in. With no cup on, the trophy waits for the next one.
  */
 export function Cup() {
   const root = useRef<HTMLElement>(null);
   const art = useRef<HTMLDivElement>(null);
+  /** null while no cup is on, or none could be loaded. */
   const [cup, setCup] = useState<TournamentSummary | null>(null);
   const [drawn, setDrawn] = useState(false);
-  useLineReveal(root);
+  useLineReveal(root, cup?.id);
 
   useEffect(() => {
     let active = true;
     apiFetch<TournamentsResponse>("/api/tournaments")
       .then((res) => {
-        // The server lists Live first, then Open, then Closed, then finished.
+        // The server puts the cup that matters most first: live, then the soonest.
         if (active) setCup(res.tournaments?.[0] ?? null);
       })
       .catch(() => {
@@ -95,28 +95,29 @@ export function Cup() {
     return () => watch.disconnect();
   }, []);
 
-  const title = cup?.title || CUP_FALLBACK.name;
-  const capacity = cup?.capacity ?? CUP_FALLBACK.seats;
+  const teams = cup?.team_size === 2;
+  const capacity = cup?.capacity ?? 0;
   const seated = cup?.entries ?? 0;
   const seatsLeft = Math.max(0, capacity - seated);
-  const statusLabel = cup?.status_label || "Registration open";
-  const open = !cup || cup.status === "Open" || cup.status === "Live";
-  const format = cup?.format || CUP_FALLBACK.format;
+  const seatWord = teams ? "teams" : "seats";
+  const lit = cup?.status === "Live" || Boolean(cup?.registration_open);
 
-  const facts = [
-    { label: "Starts", value: cup?.starts_at ? formatStampLabel12(cup.starts_at) : "Monthly" },
-    { label: "Entry", value: inr(cup?.entry_fee ?? CUP_FALLBACK.entry) },
-    { label: "Prize", value: cup?.prize || "Prize pool" },
-    { label: "Format", value: format },
-  ];
+  const facts = cup
+    ? [
+        cupWhen(cup),
+        { label: "Format", value: teams ? `2v2, ${capacity} teams` : `1v1, ${capacity} players` },
+        { label: "Entry", value: cup.entry_fee > 0 ? `${inr(cup.entry_fee)}${teams ? " a player" : ""}` : "Free" },
+        { label: "Prize", value: cup.prize },
+      ]
+    : [];
 
-  const start = stampTime(cup?.starts_at);
+  const start = cup?.countdown ? stampTime(cup.starts_at) : null;
   const waiting = start !== null && (cup?.status === "Open" || cup?.status === "Closed");
   const shown = Math.min(capacity, MAX_SEATS);
-  const bracketed = isBracket(capacity, format);
+  const bracketed = isBracket(capacity);
   const lines = bracketed ? bracketLines(capacity) : [];
   const top = bracketed ? Math.log2(capacity) : -1;
-  const entering = (!cup || cup.status === "Open") && !cup?.joined;
+  const entering = Boolean(cup?.registration_open) && !cup?.joined;
 
   return (
     <section
@@ -128,8 +129,8 @@ export function Cup() {
     >
       <div className="wrap grid grid-cols-1 wide:grid-cols-12 wide:gap-x-10">
         <p className="inline-flex items-center gap-2.5 text-[0.875rem] text-fg-muted wide:col-span-6 wide:row-start-1 wide:self-end">
-          <span aria-hidden="true" className={cn("size-1.5 rounded-full", open ? "live-dot bg-lamp text-lamp" : "bg-fg-subtle")} />
-          This month&apos;s cup, {statusLabel.toLowerCase()}
+          <span aria-hidden="true" className={cn("size-1.5 rounded-full", lit ? "live-dot bg-lamp text-lamp" : "bg-fg-subtle")} />
+          {cup ? `${cup.game}, ${cup.status_label.toLowerCase()}` : "The cup"}
         </p>
 
         {/* The trophy's space, the bracket and the seats. */}
@@ -139,50 +140,55 @@ export function Cup() {
             aria-hidden="true"
             className="h-[30svh] min-h-44 w-full wide:h-[min(46svh,28rem)] [:root:has(.evening-canvas[data-failed])_&]:hidden"
           />
-          <div
-            role="progressbar"
-            aria-label="Seats taken"
-            aria-valuemin={0}
-            aria-valuemax={capacity}
-            aria-valuenow={seated}
-            aria-valuetext={`${seated} of ${capacity} seats taken`}
-            className="mx-auto w-full max-w-[26rem]"
-          >
-            {bracketed ? (
-              <svg
-                aria-hidden="true"
-                viewBox={`0 0 100 ${BRACKET_H}`}
-                data-drawn={drawn ? "" : undefined}
-                className="cup-bracket block w-full overflow-visible"
-              >
-                {lines.map((line) => (
-                  <path
-                    key={line.d}
-                    d={line.d}
-                    pathLength={1}
-                    data-top={line.level === top ? "" : undefined}
-                    style={{ "--lvl": line.level } as CSSProperties}
-                  />
-                ))}
-              </svg>
-            ) : null}
-            <ol
-              aria-hidden="true"
-              className={cn("grid", bracketed ? "mt-1.5" : "gap-y-3")}
-              style={{ gridTemplateColumns: `repeat(${bracketed ? capacity : Math.min(shown, 8)}, minmax(0, 1fr))` }}
+          {cup ? (
+            <div
+              role="progressbar"
+              aria-label={teams ? "Teams entered" : "Seats taken"}
+              aria-valuemin={0}
+              aria-valuemax={capacity}
+              aria-valuenow={Math.min(seated, capacity)}
+              aria-valuetext={`${seated} of ${capacity} ${seatWord} taken`}
+              className="mx-auto w-full max-w-[26rem]"
             >
-              {Array.from({ length: shown }, (_, i) => (
-                <li key={i} className="flex justify-center">
-                  <span className="cup-seat" data-taken={i < seated ? "" : undefined} />
-                </li>
-              ))}
-            </ol>
-          </div>
+              {bracketed ? (
+                <svg
+                  aria-hidden="true"
+                  viewBox={`0 0 100 ${BRACKET_H}`}
+                  data-drawn={drawn ? "" : undefined}
+                  className="cup-bracket block w-full overflow-visible"
+                >
+                  {lines.map((line) => (
+                    <path
+                      key={line.d}
+                      d={line.d}
+                      pathLength={1}
+                      data-top={line.level === top ? "" : undefined}
+                      style={{ "--lvl": line.level } as CSSProperties}
+                    />
+                  ))}
+                </svg>
+              ) : null}
+              <ol
+                aria-hidden="true"
+                className={cn("grid", bracketed ? "mt-1.5" : "gap-y-3")}
+                style={{ gridTemplateColumns: `repeat(${bracketed ? capacity : Math.min(shown, 8)}, minmax(0, 1fr))` }}
+              >
+                {Array.from({ length: shown }, (_, i) => (
+                  <li key={i} className="flex justify-center gap-1.5">
+                    {/* A light for each player on the side. */}
+                    <span className="cup-seat" data-taken={i < seated ? "" : undefined} />
+                    {teams ? <span className="cup-seat" data-taken={i < seated ? "" : undefined} /> : null}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : null}
         </div>
 
         <div className="mt-12 wide:col-span-6 wide:row-start-2 wide:mt-6">
-          <h2 id="cup-title" data-reveal className="text-display max-w-[11ch]">
-            {title}
+          {/* A new element for a new name: the old one's lines may be split already. */}
+          <h2 key={cup?.id ?? "none"} id="cup-title" data-reveal className="text-display max-w-[11ch]">
+            {cup?.title ?? "The next cup is on its way."}
           </h2>
 
           {waiting && start !== null ? (
@@ -202,19 +208,27 @@ export function Cup() {
             <p className="mt-8 text-[1.0625rem] text-fg">Won by {cup.champion}</p>
           ) : null}
 
-          <dl className="mt-10 grid grid-cols-2 gap-x-8 gap-y-6 md:mt-12">
-            {facts.map((fact) => (
-              <div key={fact.label} className="min-w-0">
-                <dt className="text-label">{fact.label}</dt>
-                <dd className="mt-1.5 text-[1.0625rem] text-fg tnum">{fact.value}</dd>
-              </div>
-            ))}
-          </dl>
-
-          <p className="mt-8 max-w-[44ch] text-[0.875rem] text-fg-muted tnum">
-            {seated} of {capacity} seats taken{cup?.status === "Open" ? `, ${seatsLeft} left` : ""}. Check-in closes 15 minutes
-            before the start.
-          </p>
+          {cup ? (
+            <>
+              <dl className="mt-10 grid grid-cols-2 gap-x-8 gap-y-6 md:mt-12">
+                {facts.map((fact) => (
+                  <div key={fact.label} className="min-w-0">
+                    <dt className="text-label">{fact.label}</dt>
+                    <dd className="mt-1.5 text-[1.0625rem] text-fg tnum">{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-8 max-w-[44ch] text-[0.875rem] text-fg-muted tnum">
+                {seated} of {capacity} {seatWord} {teams ? "in" : "taken"}
+                {cup.registration_open ? `, ${seatsLeft} left` : ""}.
+                {waiting ? " Check-in closes 15 minutes before the start." : ""}
+              </p>
+            </>
+          ) : (
+            <p className="text-lead mt-8 max-w-[38ch]">
+              It&apos;s announced here and on Instagram. Past winners are up in the Arena.
+            </p>
+          )}
 
           <Link
             href="/arena"

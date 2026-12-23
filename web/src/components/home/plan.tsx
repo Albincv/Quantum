@@ -287,7 +287,7 @@ export function Plan() {
           </div>
         </div>
 
-        <div className="sky-pane min-w-0 rounded-[2rem] p-5 ring-1 ring-hairline md:p-8 lg:col-span-5">
+        <div className="plate min-w-0 rounded-[2rem] p-5 md:p-8 lg:col-span-5">
           <div className="flex flex-col gap-7 tall:gap-6">
             {/* Players: four controllers, lit up to how many are playing. */}
             <fieldset>

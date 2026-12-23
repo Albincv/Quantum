@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { BookingSavings } from "@/components/booking/savings";
 import { Badge, statusVariant } from "@/components/ui/badge";
 import { useAuth } from "@/components/auth-provider";
 import { BrandMark } from "@/components/wordmark";
@@ -128,6 +129,7 @@ export function TicketModal() {
             />
             <Detail label="Pay at desk" value={inr(ticketBooking.final_amount)} />
           </dl>
+          <BookingSavings booking={ticketBooking} className="border-t border-dashed border-hairline-strong px-5 py-4" />
         </article>
 
         <p className="text-[0.8125rem] leading-relaxed text-fg-muted">

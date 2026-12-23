@@ -9,8 +9,9 @@ import { ROOM_SCALE } from "./shapes";
 
 /** The particle shapes, in shader order. The screen is the room's own
  *  screen up close: every point that isn't the screen wall's furniture lies
- *  on it as its picture (see shapes.ts). */
-export const STAGE = { room: 0, dust: 1, ring: 2, stars: 3, cup: 4, galaxy: 5, screen: 6 } as const;
+ *  on it as its picture. The sun is the hero's, low over the water (both in
+ *  shapes.ts). */
+export const STAGE = { room: 0, dust: 1, ring: 2, stars: 3, cup: 4, galaxy: 5, screen: 6, sun: 7 } as const;
 
 export type SkyKey = "hero" | "room" | "games" | "plan" | "members" | "cup" | "visit" | "footer";
 
@@ -43,12 +44,12 @@ export type SkyStop = {
  */
 export const SKY: Record<SkyKey, SkyStop> = {
   hero: {
-    stage: STAGE.screen,
+    stage: STAGE.sun,
     tone: "dusk",
-    sky: "#1d2645",
-    horizon: [214, 118, 96, 0.26],
-    zenith: [104, 132, 220, 0.3],
-    sun: [255, 176, 120, 0.2],
+    sky: "#0e1430",
+    horizon: [226, 96, 62, 0.2],
+    zenith: [78, 108, 206, 0.22],
+    sun: [255, 98, 58, 0.27],
     ink: "#ffd9ad",
     glow: 0,
     dim: 1,
@@ -57,10 +58,10 @@ export const SKY: Record<SkyKey, SkyStop> = {
   room: {
     stage: STAGE.room,
     tone: "dusk",
-    sky: "#19213e",
-    horizon: [196, 108, 104, 0.22],
-    zenith: [92, 120, 214, 0.26],
-    sun: [126, 150, 255, 0.16],
+    sky: "#0c1124",
+    horizon: [196, 92, 78, 0.13],
+    zenith: [78, 104, 200, 0.18],
+    sun: [104, 132, 255, 0.13],
     ink: "#ffd9ad",
     glow: 0,
     dim: 1,
@@ -69,10 +70,10 @@ export const SKY: Record<SkyKey, SkyStop> = {
   games: {
     stage: STAGE.dust,
     tone: "dusk",
-    sky: "#1b1a39",
-    horizon: [214, 112, 84, 0.26],
-    zenith: [134, 104, 196, 0.24],
-    sun: [255, 150, 110, 0.1],
+    sky: "#0b0c1a",
+    horizon: [190, 92, 66, 0.12],
+    zenith: [96, 88, 176, 0.15],
+    sun: [255, 150, 110, 0.03],
     ink: "#ffd2a8",
     glow: 1,
     dim: 0.8,
@@ -81,9 +82,9 @@ export const SKY: Record<SkyKey, SkyStop> = {
   plan: {
     stage: STAGE.ring,
     tone: "night",
-    sky: "#111833",
-    horizon: [96, 62, 128, 0.5],
-    zenith: [40, 66, 140, 0.35],
+    sky: "#090c1a",
+    horizon: [84, 60, 132, 0.24],
+    zenith: [44, 72, 156, 0.24],
     sun: [96, 62, 128, 0],
     ink: "#dbe5ff",
     glow: 1,
@@ -93,9 +94,9 @@ export const SKY: Record<SkyKey, SkyStop> = {
   members: {
     stage: STAGE.stars,
     tone: "night",
-    sky: "#0a0e1d",
-    horizon: [38, 48, 104, 0.45],
-    zenith: [30, 44, 96, 0.25],
+    sky: "#080a14",
+    horizon: [38, 48, 104, 0.34],
+    zenith: [30, 44, 96, 0.2],
     sun: [96, 62, 128, 0],
     ink: "#d6e0ff",
     glow: 1,
@@ -105,9 +106,9 @@ export const SKY: Record<SkyKey, SkyStop> = {
   cup: {
     stage: STAGE.cup,
     tone: "night",
-    sky: "#090b16",
-    horizon: [150, 92, 36, 0.3],
-    zenith: [30, 40, 90, 0.22],
+    sky: "#07080f",
+    horizon: [150, 92, 36, 0.24],
+    zenith: [30, 40, 90, 0.18],
     sun: [96, 62, 128, 0],
     ink: "#dfe6ff",
     glow: 1,
@@ -117,9 +118,9 @@ export const SKY: Record<SkyKey, SkyStop> = {
   visit: {
     stage: STAGE.stars,
     tone: "night",
-    sky: "#070910",
-    horizon: [30, 42, 86, 0.35],
-    zenith: [20, 30, 70, 0.2],
+    sky: "#06070c",
+    horizon: [30, 42, 86, 0.3],
+    zenith: [20, 30, 70, 0.18],
     sun: [96, 62, 128, 0],
     ink: "#d6e0ff",
     glow: 1,
@@ -216,10 +217,10 @@ const WALK: Look[] = (() => {
 const WIDEN = [1, 1, 1, 1.12, 1, 1];
 
 /** On into the games: the eyes come up from the controllers to the screen,
- *  and the eye goes back up close to it, framed as the hero frames it (a
- *  whole turn on from where the walk began). */
+ *  and the eye goes up close to it (a whole turn on from where the walk
+ *  began). */
 export function exitEye(fov: number, tall: boolean): Eye {
-  return { ...heroEye(heroBox(tall), fov, tall), yaw: 2 * Math.PI };
+  return { ...screenEye(fov, tall), yaw: 2 * Math.PI };
 }
 
 /** The room's screen, in metres: its middle and its size. */
@@ -255,15 +256,11 @@ export function lensFor(aspect: number) {
   return Math.max(44, Math.min(80, v));
 }
 
-/** Where the hero keeps the screen when the page has no box for it. */
-export function heroBox(tall: boolean): Anchor {
-  return tall ? { x: 0.5, y: 0.22, w: 0.46, h: 0.44 } : { x: 0.5, y: 0.37, w: 0.8, h: 0.46 };
-}
-
-/** The hero: the room's screen up close, filling the box the page keeps for
- *  it (as in Anchor): its height on a tall screen, the whole of it on a wide
- *  one. The lens is shifted to the box, so the screen stays square on. */
-export function heroEye(box: Anchor, fov: number, tall: boolean): Eye {
+/** The room's screen up close: its height fills the box on a tall screen,
+ *  the whole of it on a wide one. The lens is shifted to the box, so the
+ *  screen stays square on. */
+function screenEye(fov: number, tall: boolean): Eye {
+  const box: Anchor = tall ? { x: 0.5, y: 0.22, w: 0.46, h: 0.44 } : { x: 0.5, y: 0.37, w: 0.8, h: 0.46 };
   const t = Math.tan((fov / 2) * RAD);
   const byHeight = SCREEN.h / (2 * box.h * t);
   const byWidth = SCREEN.w / (2 * box.w * t);
@@ -333,15 +330,17 @@ export function fromEye(e: Eye, dYaw = 0, dPitch = 0, pivot = 0): Pose {
 
 const FLAT = { cx: 0, cy: 0, cz: 0, fov: FOV, sx: 0, sy: 0 };
 
-/* The games sign and the dial face the camera: the sign is read like a
-   poster, and the dial's hour buttons sit in the page round it. Sections
-   that keep a box for their shape (evening.anchors) move and size these. */
+/* The sun, the games' frame and the dial face the camera: the frame stands
+   like a poster, and the dial's hour buttons sit in the page round it.
+   Sections that keep a box for their shape (evening.anchors) move and size
+   these. */
 const WIDE: Record<number, Pose> = {
   [STAGE.dust]: { x: 0.5, y: 0.5, size: 0.42, yaw: 0, pitch: 0, ...FLAT },
   [STAGE.ring]: { x: 0.71, y: 0.5, size: 0.32, yaw: 0, pitch: 0, ...FLAT },
   [STAGE.stars]: { x: 0.5, y: 0.5, size: 0.68, yaw: 0.4, pitch: 0.2, ...FLAT },
   [STAGE.cup]: { x: 0.72, y: 0.52, size: 0.4, yaw: 0, pitch: 0.12, ...FLAT },
   [STAGE.galaxy]: { x: 0.5, y: 0.46, size: 0.66, yaw: 0, pitch: 1.08, ...FLAT },
+  [STAGE.sun]: { x: 0.5, y: 0.46, size: 0.3, yaw: 0, pitch: 0, ...FLAT },
 };
 
 const TALL: Record<number, Pose> = {
@@ -349,7 +348,8 @@ const TALL: Record<number, Pose> = {
   [STAGE.ring]: { x: 0.5, y: 0.25, size: 0.16, yaw: 0, pitch: 0, ...FLAT },
   [STAGE.stars]: { x: 0.5, y: 0.5, size: 0.5, yaw: 0.4, pitch: 0.2, ...FLAT },
   [STAGE.cup]: { x: 0.5, y: 0.27, size: 0.165, yaw: 0, pitch: 0.12, ...FLAT },
-  [STAGE.galaxy]: { x: 0.5, y: 0.42, size: 0.42, yaw: 0, pitch: 1.08, ...FLAT },
+  [STAGE.galaxy]: { x: 0.5, y: 0.63, size: 0.42, yaw: 0, pitch: 1.08, ...FLAT },
+  [STAGE.sun]: { x: 0.5, y: 0.34, size: 0.18, yaw: 0, pitch: 0, ...FLAT },
 };
 
 /** Two poses blended, `t` of the way from a to b. Size blends by ratio, so
@@ -371,8 +371,8 @@ export function mixPose(a: Pose, b: Pose, t: number): Pose {
   };
 }
 
-/** The pose for one of the shapes seen from outside: the games' signs, the
- *  dial, the stars, the cup and the galaxy. */
+/** The pose for one of the shapes seen from outside: the sun, the games'
+ *  signs, the dial, the stars, the cup and the galaxy. */
 export function poseFor(stage: number, tall: boolean): Pose {
   return (tall ? TALL : WIDE)[stage];
 }
@@ -393,9 +393,11 @@ export const evening = {
   from: STAGE.room as number,
   to: STAGE.room as number,
   mix: 0,
-  /** How far the camera has pulled back from the hero's screen into the
-   *  room, as the hero scrolls away (0–1). */
-  pull: 0,
+  /** How far the evening has come in, as the hero scrolls away: from the
+   *  sun over the water to the room, seen from behind the sofa (0–1). */
+  enter: 0,
+  /** How far the sun has set (0–1). */
+  set: 0,
   /** The walk: 0 standing behind the sofa, 1–5 its stops. */
   rp: 0,
   /** How far the camera has gone from the walk's last stop up close to the
@@ -411,20 +413,16 @@ export const evening = {
   turn: { yaw: 0, held: false, spin: 0, at: 0 },
   /** The phone's tilt (use-tilt.ts), as a turn to add to the shape (radians). */
   look: { yaw: 0, pitch: 0 },
-  /** The boxes the sections keep for their shapes: the hero's screen (where
-   *  it sits while the hero's top layer is pinned), the games' sign, the
-   *  dial and the cup. */
+  /** The boxes the sections keep for their shapes: the hero's sun (where it
+   *  is with the page at the top: the sun sets, it doesn't scroll), the
+   *  games' sign, the dial and the cup. */
   anchors: {
-    screen: null as Anchor | null,
+    sun: null as Anchor | null,
     sign: null as Anchor | null,
     ring: null as Anchor | null,
     cup: null as Anchor | null,
   },
-  /** The hero's words, which sit on the screen: as the camera pulls back the
-   *  scene shrinks them with it and fades them (their transform and opacity
-   *  only). */
-  words: null as HTMLElement | null,
-  /** The last tap on the hero's screen: where (-1 to 1 across the screen,
+  /** The last tap on the hero: where (-1 to 1 across the screen,
    *  right and up) and when (performance.now()). */
   ripple: { x: 0, y: 0, at: -1e9 },
   /** The first visit of a session plays the opening in full; any touch,
@@ -433,7 +431,7 @@ export const evening = {
   skipIntro: false,
   /** Whether the room's screen is on (0–1). */
   lights: 1,
-  /** The games stage's sign (see home/signs.ts): which one, its colour, the
+  /** The games' frame of light (see home/signs.ts): whose it is, its colour, the
    *  way the swipe that chose it went (1 on to the next, -1 back), and a
    *  count that changes with every choice, so the scene knows to re-form. */
   sign: { index: 0, rgb: [79, 227, 160] as [number, number, number], dir: 1, serial: 0 },

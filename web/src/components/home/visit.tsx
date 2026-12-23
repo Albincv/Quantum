@@ -67,7 +67,7 @@ export function Visit() {
         </div>
 
         <div className="lg:col-span-8 lg:col-start-5 lg:row-span-2 lg:row-start-1">
-          <div className="relative h-[24rem] overflow-hidden rounded-[2rem] ring-1 ring-hairline sm:h-[30rem] lg:h-full lg:min-h-[36rem] tall:h-[clamp(14rem,34svh,22rem)] tall:rounded-[1.5rem]">
+          <div className="metal-edge relative h-[24rem] overflow-hidden rounded-[2rem] sm:h-[30rem] lg:h-full lg:min-h-[36rem] tall:h-[clamp(14rem,34svh,22rem)] tall:rounded-[1.5rem]">
             <iframe
               title="Map showing Quantum Galaxy in Nadakkapadam, Changanassery"
               src={LOUNGE.address.mapEmbed}

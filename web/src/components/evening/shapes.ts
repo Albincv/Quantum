@@ -23,6 +23,9 @@ export type Shapes = {
   galaxy: Float32Array;
   /** The room's screen up close (see screenGrid). */
   screen: Float32Array;
+  /** The low sun over the water (see lowSun), and how many points its disc has. */
+  sun: Float32Array;
+  sunDots: number;
   /** Per point: size, speed, phase, delay (all 0–1). */
   seed: Float32Array;
   /** Per point: room part (0–5), ring hour (0–7, or -1 off the dial), and 1
@@ -447,6 +450,62 @@ function cup(r: Rand, n: number): Cloud {
   return c;
 }
 
+/** Where the water's edge crosses the sun, in the sun's own units (its disc
+ *  is 1 in radius, round 0). The shader has the same number. */
+export const SUN_LINE = -0.34;
+
+/** How much of the points the sun's disc takes; the rest is its light on the
+ *  water. */
+const SUN_SHARE = 0.74;
+
+/**
+ * The sun, low over the water: a disc of points set the way a sunflower sets
+ * its seeds, so they are evenly spaced with no rows, and under it the path
+ * its light makes, in broken strokes that lie closer together towards the
+ * water's edge. z says which: 0 for the disc, and for the water how far it is
+ * from the edge (over 0, up to 1).
+ */
+function lowSun(r: Rand, n: number): Cloud {
+  const c: Cloud = { pos: [], tag: [] };
+  const disc = Math.round(n * SUN_SHARE);
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < disc; i++) {
+    const rad = Math.sqrt((i + 0.5) / disc);
+    push(c, rad * Math.cos(i * golden), rad * Math.sin(i * golden), 0, 0);
+  }
+
+  const chord = Math.sqrt(1 - SUN_LINE * SUN_LINE);
+  const rows = Math.max(22, Math.round(Math.sqrt(n) / 3.4));
+  type Stroke = { x: number; y: number; w: number; d: number };
+  const strokes: Stroke[] = [];
+  let length = 0;
+  for (let i = 0; i < rows; i++) {
+    const d = (i + 1) / rows;
+    const y = SUN_LINE - 0.035 - 1.02 * Math.pow(d, 1.45);
+    // The path narrows from the sun's own width, then opens a little.
+    const half = chord * (0.94 - 0.62 * Math.sin(Math.min(1, d * 1.25) * Math.PI * 0.5) + 0.2 * d * d);
+    const many = 1 + Math.floor(r() * 3);
+    for (let k = 0; k < many; k++) {
+      const w = half * (0.25 + 0.75 * r()) * (many === 1 ? 1.5 : 0.8);
+      const x = (r() * 2 - 1) * Math.max(0, half - w / 2) * 0.9;
+      strokes.push({ x, y, w, d });
+      length += w;
+    }
+  }
+  // Points along each stroke, as many as its length asks for.
+  const water = n - disc;
+  let s = 0;
+  let run = 0;
+  for (let i = 0; i < water; i++) {
+    const along = ((i + 0.5) / water) * length;
+    while (s < strokes.length - 1 && run + strokes[s].w < along) run += strokes[s++].w;
+    const stroke = strokes[s];
+    const t = Math.min(1, (along - run) / stroke.w);
+    push(c, stroke.x + (t - 0.5) * stroke.w, stroke.y + gauss(r) * 0.002, Math.max(0.001, stroke.d), 0);
+  }
+  return c;
+}
+
 /** The galaxy: three arms round a warm core, seen from above. */
 function galaxy(r: Rand, n: number): Cloud {
   const c: Cloud = { pos: [], tag: [] };
@@ -509,9 +568,8 @@ function sorted(c: Cloud, key: (x: number, y: number, z: number) => number) {
 }
 
 /**
- * A game's sign (see home/signs.ts) as points: most of them along its lines,
- * a little thickness in depth so it turns like a lit sign, and the rest as a
- * thin dust round it. The same `seed` always gives the same points, and they
+ * The games' frame of light (see home/signs.ts) as points: a fine line, dust
+ * coming off it, thinner the further out, and the rest loose round it. The same `seed` always gives the same points, and they
  * are sorted like the other shapes, so one sign re-forms into the next.
  */
 export function signCloud(paths: readonly (readonly (readonly [number, number])[])[], count: number, seed: number) {
@@ -531,7 +589,7 @@ export function signCloud(paths: readonly (readonly (readonly [number, number])[
     }
   }
   const c: Cloud = { pos: [], tag: [] };
-  const onLines = reach.length ? Math.round(count * 0.86) : 0;
+  const onLines = reach.length ? Math.round(count * 0.62) : 0;
   for (let k = 0; k < count; k++) {
     if (k < onLines) {
       const at = r() * total;
@@ -546,8 +604,9 @@ export function signCloud(paths: readonly (readonly (readonly [number, number])[
       const length = reach[lo] - from;
       const t = (at - from) / length;
       const [x0, y0, x1, y1] = [ends[lo * 4], ends[lo * 4 + 1], ends[lo * 4 + 2], ends[lo * 4 + 3]];
-      const off = gauss(r) * 0.01;
-      push(c, x0 + (x1 - x0) * t - ((y1 - y0) / length) * off, y0 + (y1 - y0) * t + ((x1 - x0) / length) * off, gauss(r) * 0.035, -1);
+      // Two in five make the line; the others have come off it.
+      const off = r() < 0.42 ? gauss(r) * 0.004 : -Math.log(1 - r() * 0.98) * 0.045 * (r() < 0.75 ? -1 : 1);
+      push(c, x0 + (x1 - x0) * t - ((y1 - y0) / length) * off, y0 + (y1 - y0) * t + ((x1 - x0) / length) * off, gauss(r) * 0.03, -1);
     } else {
       push(c, (r() * 2 - 1) * 1.7, (r() * 2 - 1) * 1.6, (r() * 2 - 1) * 0.9, -1);
     }
@@ -576,6 +635,8 @@ export async function buildShapes(count: number): Promise<Shapes> {
   await breathe();
   // Its own random numbers, so the other shapes come out as they always have.
   const screen = screenGrid(rng(1601), roomC.pos, stay);
+  await breathe();
+  const sunC = sorted(lowSun(rng(1602), count), sweep);
   await breathe();
   const dustC = sorted(dust(r, count), sweep);
   await breathe();
@@ -606,6 +667,8 @@ export async function buildShapes(count: number): Promise<Shapes> {
     cup: cupC.pos,
     galaxy: galaxyC.pos,
     screen,
+    sun: sunC.pos,
+    sunDots: Math.round(count * SUN_SHARE),
     seed,
     meta,
   };

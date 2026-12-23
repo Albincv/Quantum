@@ -33,7 +33,7 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
       data-slot="tabs-trigger"
       className={cn(
         "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full px-4 text-[0.8125rem] font-medium whitespace-nowrap text-fg-subtle transition-colors duration-200 outline-none",
-        "hover:text-fg focus-visible:ring-2 focus-visible:ring-focus",
+        "not-data-active:hover:text-fg focus-visible:ring-2 focus-visible:ring-focus",
         "data-active:bg-fg data-active:text-void",
         "[&_svg]:size-3.5 [&_svg]:shrink-0",
         className,

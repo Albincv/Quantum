@@ -5,7 +5,7 @@ import { Megaphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-provider";
 import { MembershipCard } from "@/components/account/membership-card";
-import { LoyaltyStats, TierMeter } from "@/components/account/loyalty-summary";
+import { LoyaltyStats, TierMeter, TierPerks } from "@/components/account/loyalty-summary";
 import type { ApiBooking } from "@/lib/api";
 import { inr } from "@/lib/format";
 import { BookingRow, sortUpcoming } from "./booking-row";
@@ -31,10 +31,11 @@ export function OverviewClient() {
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,26rem)_1fr]">
       <div className="flex flex-col gap-4">
-        <MembershipCard user={user} tilt />
+        <MembershipCard user={user} />
         <LoyaltyStats user={user} tiers={me?.tiers} />
         <Panel>
           <TierMeter user={user} tiers={me?.tiers} />
+          <TierPerks me={me} className="mt-5 border-t border-hairline pt-5" />
         </Panel>
       </div>
 

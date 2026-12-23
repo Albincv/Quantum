@@ -69,7 +69,8 @@ export function SiteHeader() {
       />
 
       <div className="wrap pointer-events-auto relative flex h-(--header-h) items-center gap-4">
-        <Wordmark preload />
+        {/* Signed in, a phone has no room for the name beside three buttons. */}
+        <Wordmark preload className={user ? "max-[409px]:[&>span]:hidden" : undefined} />
 
         <nav aria-label="Primary" className="ml-auto hidden items-center gap-1 lg:flex">
           {NAV.map((item) => {
@@ -143,7 +144,7 @@ export function SiteHeader() {
         open={menuOpen}
         onOpenChange={setMenuOpen}
         nav={NAV}
-        signedIn={Boolean(user)}
+        user={user}
         onAccount={() => (user ? openDrawer() : openAuth("login"))}
         onBook={() => openBooking()}
         returnFocus={menuButton}

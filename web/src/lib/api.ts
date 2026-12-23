@@ -27,6 +27,10 @@ export type ApiTier = {
   min: number;
   /** Fraction, e.g. 0.05 for 5 %. */
   discount: number;
+  /** One free hour after every this many booked, 0 for none. Absent from an older API. */
+  bonus_every?: number;
+  /** Hours that cost nothing each calendar month. */
+  monthly_hours?: number;
   next: string | null;
   target: number | null;
   perks: string[];
@@ -47,11 +51,21 @@ export type ApiBooking = {
   vr_amount?: number;
   booking_date: string;
   start_time: string;
+  /** How long the room is held, free hours included. */
   duration_hours: number;
+  /** How many of those hours, at the end, are the tier's free ones. */
+  bonus_hours?: number;
   status: string;
   channel: string;
   subtotal: number;
   discount_applied: number;
+  tier_discount?: number;
+  monthly_hour?: number;
+  monthly_discount?: number;
+  voucher_id?: string | null;
+  voucher_discount?: number;
+  referral_coupon_id?: string | null;
+  referral_discount?: number;
   promo_code: string | null;
   promo_discount: number;
   final_amount: number;
@@ -60,8 +74,14 @@ export type ApiBooking = {
   created_at: string;
 };
 
+/** A credit takes `value` rupees off a booking, an hour makes `value` hours of it
+ *  free, and anything else is handed over at the desk. */
+export type RewardKind = "credit" | "hour" | "desk";
+
 export type ApiReward = {
   id: string;
+  kind?: RewardKind;
+  value?: number;
   label: string;
   cost: number;
   details: string;
@@ -74,7 +94,11 @@ export type ApiVoucher = {
   reward_id: string;
   label: string;
   cost: number;
-  status: "Open" | "Used" | "Expired";
+  kind?: RewardKind;
+  value?: number;
+  /** The booking it is on, while Reserved and once Used. */
+  booking_id?: string | null;
+  status: "Open" | "Reserved" | "Used" | "Expired";
   code: string;
   expires_at: string;
   used_at: string | null;
@@ -167,6 +191,8 @@ export type ApiMePayload = {
   promotions: ApiPromotion[];
   referrals: ApiReferralSummary;
   coupons: ApiCoupon[];
+  /** Months (YYYY-MM) whose free hour is already on a booking. */
+  monthly_hours_used?: string[];
   waitlist: ApiWaitlistEntry[];
   notifications: ApiMemberNotification[];
 };
@@ -185,6 +211,8 @@ export type AvailabilitySlot = {
   time: string;
   /** 1 when the room is free for the whole requested window. */
   open: number;
+  /** Whole hours the room stays free after a session from here. */
+  free_after?: number;
   capacity: number;
   reason: string;
 };
@@ -205,11 +233,37 @@ export type OpenTonightResponse = {
 
 /* ------------------------------------------------------------------ tournaments */
 
-export type TournamentPlayer = {
+export type CupPlayer = { username: string; avatar: string };
+
+/** One side of a match: a player, or in a 2v2 cup a team of two. */
+export type TournamentPlayer = CupPlayer & {
   id: string;
-  username: string;
-  avatar: string;
+  partner: CupPlayer | null;
   seed: number | null;
+};
+
+/** What every cup shows, in a list or on its own page. */
+export type TournamentFacts = {
+  id: string;
+  title: string;
+  game: string;
+  format: string;
+  /** Players on a side: 1 for 1v1, 2 for 2v2. The capacity counts sides. */
+  team_size: number;
+  /** null for a cup that is on without a date. */
+  starts_at: string | null;
+  /** When its final was decided. */
+  completed_at: string | null;
+  /** Whether the site counts down to the start. */
+  countdown: boolean;
+  entry_fee: number;
+  prize: string;
+  capacity: number;
+  status: string;
+  status_label: string;
+  registration_open: boolean;
+  current_round: string | null;
+  entries: number;
 };
 
 export type TournamentMatch = {
@@ -220,6 +274,8 @@ export type TournamentMatch = {
   status: "Pending" | "Scheduled" | "Live" | "Completed" | "Bye" | string;
   scheduled_at: string | null;
   station: string;
+  /** Won because the other side wasn't there. */
+  walkover: boolean;
   score1: number | null;
   score2: number | null;
   winner_registration_id: string | null;
@@ -228,22 +284,9 @@ export type TournamentMatch = {
 };
 
 /** One row of GET /api/tournaments. */
-export type TournamentSummary = {
-  id: string;
-  title: string;
-  game: string;
-  format: string;
-  starts_at: string;
-  entry_fee: number;
-  prize: string;
-  capacity: number;
-  status: string;
-  status_label: string;
-  current_round: string | null;
-  entries: number;
+export type TournamentSummary = TournamentFacts & {
   approved: number;
   waitlist: number;
-  registration_open: boolean;
   joined: boolean;
   my_status: string | null;
   champion: string | null;
@@ -255,21 +298,9 @@ export type TournamentRegistration = TournamentPlayer & {
 };
 
 /** GET /api/tournaments/:id → tournament. */
-export type TournamentDetail = {
-  id: string;
-  title: string;
-  game: string;
-  format: string;
-  starts_at: string;
-  entry_fee: number;
-  prize: string;
-  capacity: number;
+export type TournamentDetail = TournamentFacts & {
   station: string;
   match_minutes: number;
-  status: string;
-  status_label: string;
-  registration_open: boolean;
-  current_round: string | null;
   progress: { completed: number; total: number; percent: number };
   players: TournamentRegistration[];
   waitlist: Array<TournamentRegistration & { position: number }>;
@@ -287,24 +318,40 @@ export type TournamentDetail = {
   };
   now_playing: TournamentMatch | null;
   up_next: TournamentMatch | null;
-  champion: { username: string; avatar: string } | null;
+  champion: (CupPlayer & { partner: CupPlayer | null }) | null;
   you: {
     registration: {
       id: string;
       status: string;
       seed: number | null;
+      /** You; team_checked_in is everyone on your side. */
       checked_in: boolean;
+      team_checked_in: boolean;
+      complete: boolean;
       created_at: string;
     } | null;
+    role: "captain" | "partner" | null;
+    /** The other half of your team in a 2v2 cup. */
+    partner: { status: "None" | "Looking" | "Invited" | "Accepted"; player: CupPlayer | null } | null;
+    /** Teams that asked you to be their second player. */
+    invitations: Array<CupPlayer & { registration_id: string }>;
     waitlist_position?: number | null;
     next_match?: TournamentMatch | null;
     journey?: { ended: boolean; champion: boolean; reached: string | null };
-    can_check_in?: boolean;
+    can_register: boolean;
+    waitlisted: boolean;
+    can_choose_partner: boolean;
+    can_check_in: boolean;
+    check_in_note: string;
     can_withdraw: boolean;
-    can_register?: boolean;
-    waitlisted?: boolean;
   } | null;
 };
+
+/** "@ann", or "@ann & @ben" for a team. */
+export function sideName(side: { username: string; partner?: { username: string } | null } | null | undefined): string {
+  if (!side) return "To be decided";
+  return side.partner ? `@${side.username} & @${side.partner.username}` : `@${side.username}`;
+}
 
 export type HallOfFameEntry = {
   id: string;
@@ -313,6 +360,7 @@ export type HallOfFameEntry = {
   month: string;
   username: string;
   avatar: string;
+  partner: CupPlayer | null;
 };
 
 export type TournamentsResponse = {
@@ -338,12 +386,14 @@ export type MemberTournamentProfile = {
     matches: number;
   };
   achievements: Array<{ id: string; label: string; note: string; earned: boolean }>;
+  invitations: Array<CupPlayer & { registration_id: string; tournament_id: string; title: string }>;
   active: Array<{
     tournament_id: string;
     title: string;
     game: string;
-    starts_at: string;
+    starts_at: string | null;
     status: string;
+    needs_partner: boolean;
     checked_in: boolean;
   }>;
   history: Array<{

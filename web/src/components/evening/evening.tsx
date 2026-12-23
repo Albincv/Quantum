@@ -55,7 +55,7 @@ const HOLD = 0.225;
  *  thumb's sweep turns the head by more than the view is wide. */
 const TURN_GAIN = 1.25;
 
-/** Where a drag on the room, or a tap on the hero's screen, may not start:
+/** Where a drag on the room, or a tap on the hero, may not start:
  *  the controls. With a mouse, text is left for selecting. */
 const NOT_ORBIT = "a,button,input,select,textarea,label,summary,[role='button'],[data-no-orbit]";
 const TEXT = "p,h1,h2,h3,li";
@@ -76,13 +76,12 @@ const CHAPTERS: { key: SkyKey; href: string; name: string }[] = [
 /**
  * The home page's evening. As you scroll, the sky goes from four in the
  * afternoon to midnight, the header follows the light, and one cloud of
- * points behind the page becomes, in turn, the room, each game's sign,
- * tonight's hours, the stars, the cup and the galaxy.
+ * points behind the page becomes, in turn, the sun over the water, the room,
+ * each game's sign, tonight's hours, the stars, the cup and the galaxy.
  *
  * Reads every element marked data-sky (in page order); the box the hero
- * keeps for the room's screen (data-anchor="screen", inside its pinned layer
- * data-hero-pin), which the camera pulls back from as the hero scrolls away;
- * the walk round the room (data-walk, its stage data-walk-stage and dock
+ * keeps for the sun (data-anchor="sun"), which sets as the hero scrolls away
+ * while its points become the room; the walk round the room (data-walk, its stage data-walk-stage and dock
  * data-walk-dock), whose scroll moves the camera from stop to stop; and the
  * boxes the games, plan and cup sections keep for their shapes
  * (data-anchor="sign|ring|cup"). A sideways drag on a section marked
@@ -101,8 +100,8 @@ export function Evening() {
     const reduced = prefersReducedMotion();
     let sections: Measured = [];
     let walk: Walk | null = null;
-    /** Where the pull back from the screen ends: as the walk's stage arrives. */
-    let pullEnd = 0;
+    /** Where the room is whole: as the walk's stage arrives. */
+    let enterEnd = 0;
     const boxes: Record<(typeof ANCHORS)[number], Box | null> = { sign: null, ring: null, cup: null };
     let scene: EveningScene | null = null;
     let vh = window.innerHeight;
@@ -191,20 +190,16 @@ export function Evening() {
           else evening.view.x = clamp01((c.right - stageBox.left) / vw) < 0.7 ? (c.right - stageBox.left) / vw : 0;
         }
       }
-      pullEnd = walk ? Math.max(vh * 0.4, walk.top - vh * 0.1) : (sections.find((s) => s.key === "hero")?.bottom ?? vh);
+      enterEnd = walk ? Math.max(vh * 0.4, walk.top - vh * 0.1) : (sections.find((s) => s.key === "hero")?.bottom ?? vh);
 
-      // The hero's screen: where its box sits while the hero's top layer is
-      // pinned (it is measured from that layer, so the scroll doesn't count).
-      evening.anchors.screen = null;
-      const screen = document.querySelector<HTMLElement>('[data-anchor="screen"]');
-      const pin = screen?.closest<HTMLElement>("[data-hero-pin]");
-      if (screen && pin && screen.offsetParent !== null) {
-        const b = screen.getBoundingClientRect();
-        const top = b.top - pin.getBoundingClientRect().top;
-        if (b.height > 24) evening.anchors.screen = { x: (b.left + b.width / 2) / vw, y: (top + b.height / 2) / vh, w: b.width / vh, h: b.height / vh };
+      // The hero's sun: where its box is with the page at the top. The sun
+      // sets on the scroll, so it doesn't also move with the page.
+      evening.anchors.sun = null;
+      const sun = document.querySelector<HTMLElement>('[data-anchor="sun"]');
+      if (sun && sun.offsetParent !== null) {
+        const b = sun.getBoundingClientRect();
+        if (b.height > 24) evening.anchors.sun = { x: (b.left + b.width / 2) / vw, y: (b.top + y + b.height / 2) / vh, w: b.width / vh, h: b.height / vh };
       }
-      // The words on it, which the scene keeps on the screen as it pulls back.
-      evening.words = evening.anchors.screen ? (screen?.querySelector<HTMLElement>("[data-words]") ?? null) : null;
 
       // The boxes the sections keep for their shapes.
       for (const key of ANCHORS) {
@@ -272,16 +267,18 @@ export function Evening() {
       const ib = hex(b.ink);
       evening.ink = [lerp(ia[0], ib[0], e), lerp(ia[1], ib[1], e), lerp(ia[2], ib[2], e)];
 
-      // The pull back: as the hero scrolls away the camera backs off the
-      // screen to stand behind the sofa, and the screen's points fly to their
-      // places in the room, a beat behind it (the scene cuts both at the
-      // middle with reduced motion).
-      const pull = clamp01(y / Math.max(1, pullEnd));
-      evening.pull = pull;
-      if (pull < 1) {
-        evening.from = STAGE.screen;
+      // The way in: as the hero scrolls away the sun sets, and as it goes its
+      // points fly to their places in the room, where the screen comes on
+      // (the scene cuts from one to the other at the middle with reduced
+      // motion).
+      const enter = clamp01(y / Math.max(1, enterEnd));
+      evening.enter = enter;
+      evening.set = clamp01(enter / 0.66);
+      evening.lights = reduced ? (enter < 0.5 ? 0 : 1) : smooth(clamp01((enter - 0.66) / 0.28));
+      if (enter < 1) {
+        evening.from = STAGE.sun;
         evening.to = STAGE.room;
-        evening.mix = clamp01((pull - 0.1) / 0.8);
+        evening.mix = clamp01((enter - 0.08) / 0.86);
       }
 
       // On into the games, the same way back: the camera goes up close to
@@ -308,7 +305,7 @@ export function Evening() {
       // The walk. While its stage is stuck, each step of scroll moves the
       // camera on one stop, resting at each for a while; with reduced motion
       // it cuts at the middle instead. The lights on the room show once the
-      // camera has pulled back, until the first stop.
+      // room has formed, until the first stop.
       let rp = 0;
       let spots = 0;
       if (walk) {
@@ -320,7 +317,7 @@ export function Evening() {
           const j = Math.min(last - 1, Math.floor(c));
           rp = j + smooth(clamp01((c - j - HOLD) / (1 - 2 * HOLD)));
         }
-        spots = (1 - clamp01(s / 0.35)) * smooth(clamp01((pull - 0.75) / 0.25));
+        spots = (1 - clamp01(s / 0.35)) * smooth(clamp01((enter - 0.82) / 0.18));
       }
       evening.rp = Math.min(5, rp);
       evening.spotsShow = spots;
@@ -336,6 +333,16 @@ export function Evening() {
               h: box.height / vh,
             }
           : null;
+      }
+
+      // The sky's glow is the sun's: it sinks with it, then waits where the
+      // room's screen lights up.
+      const sunBox = evening.anchors.sun;
+      if (sunBox) {
+        const rest = tall.matches ? [50, 30] : [70, 56];
+        const over = smooth(clamp01((enter - 0.45) / 0.55));
+        const at = [sunBox.x * 100, (sunBox.y + sunBox.h * 0.6 * evening.set) * 100].map((v, k) => lerp(v, rest[k], over));
+        paintSky("--sun-at", `${at[0].toFixed(1)}% ${at[1].toFixed(1)}%`, glow);
       }
 
       // The scroll clock: the evening's hour at this point of the page.
@@ -410,7 +417,7 @@ export function Evening() {
       if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target || target.closest(NOT_ORBIT)) return;
-      // A tap on the hero's screen sends a ring out through its points.
+      // A tap on the hero sends a ring out through its points.
       if (target.closest("[data-ripple]")) {
         evening.ripple.x = (event.clientX / window.innerWidth) * 2 - 1;
         evening.ripple.y = -((event.clientY / window.innerHeight) * 2 - 1);
@@ -543,19 +550,19 @@ export function Evening() {
       window.removeEventListener("pointercancel", onUp);
       evening.turn.held = false;
       evening.spotsShow = 0;
-      evening.anchors.screen = null;
+      evening.anchors.sun = null;
       evening.anchors.sign = null;
       evening.anchors.ring = null;
       evening.anchors.cup = null;
       delete root.dataset.turned;
       if (tick) gsap.ticker.remove(tick);
       scene?.dispose();
-      evening.words = null;
       delete root.dataset.tone;
       root.style.removeProperty("--sky");
       glow.style.removeProperty("--horizon");
       glow.style.removeProperty("--zenith");
       glow.style.removeProperty("--sun");
+      glow.style.removeProperty("--sun-at");
       if (themeMeta && themeBefore) themeMeta.setAttribute("content", themeBefore);
     };
   }, []);

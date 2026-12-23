@@ -47,7 +47,7 @@ export function ProfileDrawer() {
 
         <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-6">
           <section aria-label="Membership pass" className="flex flex-col gap-3">
-            <MembershipCard user={user} tilt />
+            <MembershipCard user={user} control={false} />
             <div className="grid grid-cols-2 gap-2">
               <Button variant="secondary" size="sm" onClick={openPass}>
                 <QrCode />

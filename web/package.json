@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "build:static": "next build",
+    "posters": "node scripts/add-posters.mjs",
     "start": "next start",
     "lint": "eslint"
   },
