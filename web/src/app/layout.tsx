@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Archivo } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
+import { SITE_URL } from "@/lib/data";
 
 /* One family for the whole site: Archivo, with its width axis (62–125).
    Display lines are set wide and light, reading text at normal width. */
@@ -17,7 +18,7 @@ const DESCRIPTION =
   "Book the whole room: PlayStation 5, VR, four seats and drinks at the counter. Open 4 pm to midnight in Changanassery.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://quantumgalaxy.in"),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: TITLE,
     template: "%s · Quantum Galaxy",

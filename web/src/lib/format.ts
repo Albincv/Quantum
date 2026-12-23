@@ -1,3 +1,5 @@
+import { SITE_URL } from "@/lib/data";
+
 const inrFormatter = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
@@ -118,7 +120,7 @@ export function buildBookingIcs(booking: {
     "VERSION:2.0",
     "PRODID:-//Quantum Galaxy//Booking Pass//EN",
     "BEGIN:VEVENT",
-    `UID:${booking.booking_reference}@quantumgalaxy.in`,
+    `UID:${booking.booking_reference}@${new URL(SITE_URL).host}`,
     `DTSTAMP:${fmt(new Date())}`,
     `DTSTART:${fmt(start)}`,
     `DTEND:${fmt(end)}`,

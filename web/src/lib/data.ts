@@ -1,3 +1,7 @@
+// The site's public address, used in the sitemap, link previews and calendar files.
+// Change it here if the site gets a domain of its own.
+export const SITE_URL = "https://quantum.albincv2006.workers.dev";
+
 const MAP_QUERY = "Quantum Galaxy, Nadakkapadam, Changanassery, Kerala 686536";
 
 export const LOUNGE = {

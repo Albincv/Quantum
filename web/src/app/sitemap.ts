@@ -1,13 +1,12 @@
 import type { MetadataRoute } from "next";
+import { SITE_URL } from "@/lib/data";
 
 // Written once at build time, so it also works in the static export.
 export const dynamic = "force-static";
 
-const BASE = "https://quantumgalaxy.in";
-
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
-    { url: `${BASE}/`, changeFrequency: "weekly", priority: 1 },
-    { url: `${BASE}/arena`, changeFrequency: "daily", priority: 0.8 },
+    { url: `${SITE_URL}/`, changeFrequency: "weekly", priority: 1 },
+    { url: `${SITE_URL}/arena`, changeFrequency: "daily", priority: 0.8 },
   ];
 }
