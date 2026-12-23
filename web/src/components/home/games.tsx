@@ -261,7 +261,7 @@ export function Games() {
       <div className="wrap grid gap-y-8 lg:grid-cols-12 lg:items-center lg:gap-x-10">
         <div className="lg:col-span-5">
           <h2 id="games-title" data-reveal className="text-title">
-            Ten games, ready when you are.
+            Ten games and more, ready when you are.
           </h2>
           <p className="text-lead mt-5 max-w-[38ch] tall:mt-4 tall:text-[0.9375rem] short:hidden">
             Every game is installed and updated before you arrive. Throw a card aside for the next one; tap the one in
@@ -360,8 +360,8 @@ export function Games() {
             </button>
           </div>
           <p aria-live="polite" className="text-center text-[0.9375rem] text-fg-muted lg:text-left">
-            <span className="font-medium text-fg">{game.title}</span>. {game.genre}, {playersLabel(game)}, usually played by{" "}
-            {game.recommendedPlayers}.
+            <span className="font-medium text-fg">{game.title}</span>. {game.genre}, {playersLabel(game)}
+            {game.players === "1" ? "" : `, usually played by ${game.recommendedPlayers}`}.
           </p>
           <button
             type="button"

@@ -12,8 +12,11 @@ import { FINE_POINTER, gsap, MOTION_OK, ScrollTrigger, SplitText, useGSAP } from
  * The scroll trigger lives outside SplitText's onSplit on purpose: a re-split
  * can land in the middle of a ScrollTrigger refresh (fonts finishing while a
  * link jumps down the page), and creating a trigger there breaks GSAP.
+ *
+ * Pass `version` when a heading is replaced after the page opens: a new
+ * value sets the headings up again.
  */
-export function useLineReveal(scope: RefObject<HTMLElement | null>) {
+export function useLineReveal(scope: RefObject<HTMLElement | null>, version?: string) {
   useGSAP(
     () => {
       const root = scope.current;
@@ -37,7 +40,9 @@ export function useLineReveal(scope: RefObject<HTMLElement | null>) {
               // Fresh lines wait below their masks until the heading plays, and
               // sit in place once it has.
               onSplit: (self) => {
-                gsap.set(self.lines, played ? { yPercent: 0, "--w": wide } : { yPercent: 108, "--w": narrow });
+                // The masks reach a little below the line, so a "g" keeps its tail.
+                gsap.set(self.masks, { paddingBottom: "0.16em", marginBottom: "-0.16em" });
+                gsap.set(self.lines, played ? { yPercent: 0, "--w": wide } : { yPercent: 125, "--w": narrow });
               },
             });
             return split;
@@ -72,7 +77,7 @@ export function useLineReveal(scope: RefObject<HTMLElement | null>) {
       });
       return () => mm.revert();
     },
-    { scope },
+    { scope, dependencies: [version], revertOnUpdate: true },
   );
 }
 

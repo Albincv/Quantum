@@ -11,9 +11,9 @@ const tournamentApi = require('./tournaments');
 
 const {
   listTournaments, publicTournament, memberTournamentProfile, hallOfFame, joinTournament,
-  withdrawRegistration, checkIn, approveRegistration, createTournament, setTournamentStatus,
-  generateBracket, startMatch, recordResult, setMatchTime, scheduleQueue, replaceWithWaitlist,
-  declareNoShow, adminSnapshot, getTournament
+  withdrawRegistration, choosePartner, answerInvitation, checkIn, approveRegistration, setPartner, deskCheckIn,
+  releaseUnclaimed, createTournament, updateTournament, setTournamentStatus, generateBracket, startMatch, recordResult,
+  undoResult, setMatchTime, scheduleQueue, replaceWithWaitlist, declareNoShow, adminSnapshot, getTournament
 } = tournamentApi;
 
 const {
@@ -428,6 +428,7 @@ app.get('/api/tournaments', (req, res) => {
 app.get('/api/tournaments/:id', (req, res) => {
   const viewer = userFromToken(tokenFrom(req));
   const tournament = getTournament(req.params.id);
+  if (!tournament.enabled || tournament.status === 'Hidden') throw fail(404, 'This cup is not on at the moment.');
   res.json({
     tournament: publicTournament(tournament, viewer?.id || null),
     hall_of_fame: hallOfFame()
@@ -435,16 +436,24 @@ app.get('/api/tournaments/:id', (req, res) => {
 });
 
 app.post('/api/tournaments/:id/join', requireUser, (req, res) => {
-  const result = joinTournament(req.user.id, req.params.id);
+  const result = joinTournament(req.user.id, req.params.id, { partner: clean(req.body?.partner, 40) });
   res.status(result.already ? 200 : 201).json({
     ok: true,
     status: result.status,
     waitlisted: result.status === 'Waitlist',
     already: result.already,
-    bonus: 25,
-    user: publicUser(freshUser(req.user.id)),
     tournament: publicTournament(result.tournament, req.user.id)
   });
+});
+
+app.post('/api/tournaments/:id/partner', requireUser, (req, res) => {
+  res.json({ ok: true, ...choosePartner(req.user.id, req.params.id, { partner: clean(req.body?.partner, 40) }) });
+});
+
+app.post('/api/tournaments/:id/invitations/:registrationId', requireUser, (req, res) => {
+  const answer = clean(req.body?.answer, 10);
+  if (!['accept', 'decline'].includes(answer)) throw fail(400, 'Accept or decline the invitation.');
+  res.json({ ok: true, ...answerInvitation(req.user.id, req.params.id, req.params.registrationId, answer === 'accept') });
 });
 
 app.post('/api/tournaments/:id/withdraw', requireUser, (req, res) => {
@@ -467,6 +476,14 @@ app.get('/api/admin/tournaments', requireStaff, (req, res) => {
 
 app.post('/api/admin/tournaments', requireStaff, (req, res) => {
   res.status(201).json({ ok: true, tournament: createTournament(req.body || {}) });
+});
+
+app.post('/api/admin/tournaments/:id', requireStaff, (req, res) => {
+  res.json({ ok: true, tournament: updateTournament(req.params.id, req.body || {}) });
+});
+
+app.post('/api/admin/tournaments/:id/release', requireStaff, (req, res) => {
+  res.json({ ok: true, ...releaseUnclaimed(req.params.id) });
 });
 
 app.post('/api/admin/tournaments/:id/status', requireStaff, (req, res) => {
@@ -493,6 +510,9 @@ app.post('/api/admin/tournaments/:id/registrations/:registrationId', requireStaf
     return res.json({ ok: true, ...replaceWithWaitlist(tournamentId, registrationId, clean(req.body.waitlist_registration_id, 40)) });
   }
   if (action === 'no-show') return res.json({ ok: true, ...declareNoShow(tournamentId, registrationId) });
+  if (action === 'partner') return res.json({ ok: true, ...setPartner(tournamentId, registrationId, clean(req.body.partner, 40)) });
+  if (action === 'check-in') return res.json({ ok: true, ...deskCheckIn(tournamentId, registrationId, true) });
+  if (action === 'undo-check-in') return res.json({ ok: true, ...deskCheckIn(tournamentId, registrationId, false) });
   throw fail(400, 'Unknown tournament action.');
 });
 
@@ -506,6 +526,7 @@ app.post('/api/admin/tournaments/:id/matches/:matchId', requireStaff, (req, res)
     return res.json({ ok: true, ...setMatchTime(tournamentId, matchId, scheduledAt) });
   }
   if (action === 'result') return res.json({ ok: true, ...recordResult(tournamentId, matchId, req.body || {}) });
+  if (action === 'undo') return res.json({ ok: true, ...undoResult(tournamentId, matchId) });
   throw fail(400, 'Unknown match action.');
 });
 
@@ -516,13 +537,19 @@ app.get('/api/admin/overview', requireStaff, (req, res) => {
   const date = validDate(req.query.date) || todayISO();
   const bookings = db.prepare('SELECT * FROM bookings WHERE booking_date = ? ORDER BY start_time, hardware_id').all(date);
   const active = bookings.filter((booking) => !['Cancelled', 'Rejected'].includes(booking.status));
+  // Money counts once the desk has confirmed the payment, which is what marks a booking
+  // Completed. Until then it is only due, however sure the booking is.
+  const paid = active.filter((booking) => booking.status === 'Completed');
+  const due = active.filter((booking) => booking.status !== 'Completed');
+  const total = (list) => list.reduce((sum, booking) => sum + booking.final_amount, 0);
   res.json({
     date,
     today: todayISO(),
     stats: {
       active: active.length,
       checked_in: active.filter((booking) => booking.status === 'Checked-in').length,
-      revenue: active.reduce((sum, booking) => sum + booking.final_amount, 0),
+      revenue: total(paid),
+      due: total(due),
       members: db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'member'`).get().n
     },
     loyalty: loyaltySummary(),

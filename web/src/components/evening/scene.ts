@@ -1,26 +1,23 @@
 /**
  * The evening's particles: one point cloud, one draw call, behind the whole
  * home page. It reads `evening` (state.ts) every frame and morphs between the
- * room's screen up close, the room seen from inside, the games' signs,
- * tonight's hours, the stars, the cup and the galaxy.
+ * sun over the water, the room seen from inside, the games' signs, tonight's
+ * hours, the stars, the cup and the galaxy.
  *
  * Plain three.js, loaded on demand (see evening.tsx).
  */
 
 import * as THREE from "three";
 import { SIGNS } from "@/components/home/signs";
-import { buildShapes, ROOM_SCALE, signCloud } from "./shapes";
+import { buildShapes, ROOM_SCALE, signCloud, SUN_LINE } from "./shapes";
 import {
   evening,
   exitEye,
   fromEye,
-  heroBox,
-  heroEye,
   lensFor,
   mixEye,
   mixPose,
   poseFor,
-  SCREEN,
   STAGE,
   walkEye,
   type Eye,
@@ -54,8 +51,9 @@ uniform vec4 uHourB;
 uniform vec4 uArcA;
 uniform vec4 uArcB;
 uniform float uLights;
-uniform float uOpen;
 uniform float uPicture;
+uniform float uSet;
+uniform float uSunDot;
 uniform float uSignMix;
 uniform float uSignDir;
 uniform float uPulse;
@@ -65,6 +63,7 @@ attribute vec3 aRing;
 attribute vec3 aCup;
 attribute vec3 aGalaxy;
 attribute vec3 aScreen;
+attribute vec3 aSun;
 attribute vec3 aSignA;
 attribute vec3 aSignB;
 attribute vec4 aSeed;
@@ -76,14 +75,16 @@ varying float vHot;
 varying float vBlue;
 varying float vSign;
 varying float vFlash;
+varying float vEmber;
 
-// The games' sign as it re-forms, and the screen up close as it switches
-// on (both set at the top of main).
+// The games' sign as it re-forms, and the sun as it sets (both set at the
+// top of main).
 vec3 gSign;
-vec3 gScreen;
+vec3 gSun;
 
 // The middle of the room's screen, in the room's own units (see shapes.ts).
 const vec3 SCREEN = vec3(0.0, 0.245, -0.661);
+const float LINE = ${SUN_LINE};
 
 vec3 shape(float s) {
   if (s < 0.5) return position;
@@ -92,7 +93,8 @@ vec3 shape(float s) {
   if (s < 3.5) return aDust;
   if (s < 4.5) return aCup;
   if (s < 5.5) return aGalaxy;
-  return gScreen;
+  if (s < 6.5) return aScreen;
+  return gSun;
 }
 
 // 1 when s is stage k.
@@ -145,10 +147,27 @@ void main() {
   gSign.x -= uSignDir * hop * (0.16 + 0.12 * aSeed.x);
   gSign.y += hop * 0.06 * sin(aSeed.z * 6.28 + gSign.x * 3.0);
 
-  // The screen up close: as it switches on, its picture opens out of a
-  // bright line across its middle.
-  gScreen = aScreen;
-  gScreen.y = mix(SCREEN.y, aScreen.y, mix(1.0, uOpen, grid));
+  // The sun sinks behind the water's edge (SUN_LINE in shapes.ts), and its
+  // light on the water draws in and goes with it. What has gone under waits
+  // at the edge, unseen, until the room calls it.
+  float water = step(0.0005, aSun.z);
+  float drop = uSet * 1.42;
+  float low = aSun.y - drop;
+  float above = (low - LINE) / (1.0 - LINE);
+  float under = 1.0 - smoothstep(-0.012, 0.012, above);
+  float left = 1.0 - uSet;
+  float wash = sin(uTime * 0.9 + aSun.z * 34.0 + aSun.x * 2.0) * (0.012 + 0.05 * aSun.z) * uMotion;
+  gSun = mix(
+    vec3(aSun.x, max(low, LINE), 0.0),
+    vec3(aSun.x * (0.35 + 0.65 * left) + wash, aSun.y, 0.0),
+    water
+  );
+  // How bright each is: the disc in slow rings, brightest at its top; the
+  // water in glints that come and go, fainter the nearer it is.
+  float ringed = 0.5 + 0.5 * sin(length(aSun.xy) * 15.0 - uTime * 0.55);
+  float disc = (0.5 + 0.34 * smoothstep(0.0, 0.9, above) + 0.16 * ringed) * smoothstep(-0.02, 0.2, above + 0.08);
+  float glint = 0.5 + 0.5 * sin(uTime * (0.7 + aSeed.y * 0.5) + aSun.x * 7.0 + aSun.z * 90.0);
+  float sea = (0.22 + 0.78 * mix(0.6, glint, uMotion)) * (1.0 - 0.72 * aSun.z) * left;
 
   // Each point leaves on its own beat, so a morph ripples across. Out of
   // the screen into the room, the points bound for the far side of the room
@@ -156,7 +175,10 @@ void main() {
   float pair = (is(uFrom, 6.0) + is(uFrom, 0.0)) * (is(uTo, 6.0) + is(uTo, 0.0));
   float far = clamp((position.z * 3.1 + 2.1) / 4.2, 0.0, 1.0);
   float order = mix(aSeed.w, 0.8 * far + 0.2 * aSeed.w, pair);
-  float spread = mix(0.42, 0.6, pair) * uMotion;
+  // Out of the sun, each leaves as it touches the water: the lowest first.
+  float dusk = is(uFrom, 7.0) * is(uTo, 0.0);
+  order = mix(order, mix(0.42 * aSun.y + 0.42, 0.7, water) + 0.16 * aSeed.w, dusk);
+  float spread = mix(0.42, 0.6, max(pair, dusk)) * uMotion;
   float t = clamp((uMix - order * spread) / (1.0 - spread), 0.0, 1.0);
   t = t * t * (3.0 - 2.0 * t);
   vec3 a = shape(uFrom);
@@ -188,11 +210,13 @@ void main() {
     sin(uTime * (0.4 + aSeed.w) + aSeed.z * 11.0)
   );
 
-  // The first load: points gather out of a loose cloud. The screen up close
-  // switches on instead.
+  // The first load: points gather out of a loose cloud.
   float screenness = mix(is(uFrom, 6.0), is(uTo, 6.0), t);
+  float sunness = mix(is(uFrom, 7.0), is(uTo, 7.0), t);
+  // The sun's own light goes as soon as a point is away.
+  sunness *= sunness * sunness;
   float arrive = clamp((uAssemble - aSeed.w * 0.45) / 0.55, 0.0, 1.0);
-  arrive = mix(1.0 - pow(1.0 - arrive, 3.0), 1.0, screenness);
+  arrive = 1.0 - pow(1.0 - arrive, 3.0);
   p = mix(aDust * 1.8, p, arrive);
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -200,7 +224,7 @@ void main() {
   // Inside the room: how far away the point is, in metres.
   float metres = depth / uMetre;
 
-  // A tap on the screen sends a ring out through the points round it.
+  // A tap on the hero sends a ring out through the points round it.
   vec2 seen = mv.xy / (max(depth, 1e-3) * uView) + uShift;
   vec2 off = (seen - uRipple.xy) * vec2(uView.x / uView.y, 1.0);
   float wave = exp(-pow((length(off) - uRipple.z * 1.1) / 0.07, 2.0)) * uRipple.w * uMotion;
@@ -229,7 +253,7 @@ void main() {
   float pixel = max(is(part, 1.0) * step(0.02, position.y), grid * screenness);
   vec3 toScreen = position - SCREEN;
   float spill = (1.0 - pixel) * exp(-dot(toScreen, toScreen) / 0.45);
-  float rise = mix(position.y, gScreen.y, screenness);
+  float rise = mix(position.y, aScreen.y, screenness);
   float band = smoothstep(0.12, 0.0, abs(fract(-uTime * 0.09) - clamp((rise - 0.026) / 0.44, 0.0, 1.0))) * pixel;
   float lit = uLights * max(roomness, screenness);
   vBlue = lit * (pixel * 0.9 + spill * 0.5);
@@ -249,6 +273,9 @@ void main() {
   float jitter = mix(0.55 + aSeed.x * 0.9, 0.7 + aSeed.x * 0.6, uFirst);
   float size = uSize * uDpr * mix(jitter, 0.8, even) * persp * mix(1.0, 2.5, uGlow);
   size *= 1.0 + focus * mix(0.75, 0.15, uFirst) + arc * ringness * 0.6 + lit * pixel * 0.35 + uPulse * starness * 0.5;
+  // The sun is a halftone: its dots grow with its light, and nearly touch
+  // where it is brightest.
+  size = mix(size, uSunDot * mix(0.34 + 0.62 * disc, 0.5 + 0.3 * sea, water), sunness);
   gl_PointSize = clamp(size, 1.0, 22.0 * uDpr);
 
   // Far points fade into the evening. Close to the camera points stay small
@@ -260,10 +287,16 @@ void main() {
   vAlpha = mix(0.6, 0.5, uGlow) * fog * close * twinkle * recede * here * (0.65 + 0.35 * aSeed.y) * arrive;
   vAlpha *= 1.0 + focus * 0.5;
   vAlpha *= 1.0 + lit * (pixel * (0.7 + 0.8 * band) + spill * 0.3);
-  // Up close the grid is the screen's picture: dark until the screen is on,
-  // and never brighter than uPicture, so the words on it read.
+  // Up close the grid is the screen's picture, never brighter than uPicture.
   vAlpha *= mix(1.0, (0.04 + 0.96 * min(uLights, 1.0)) * uPicture, grid * screenness);
   vAlpha *= 1.0 + uPulse * starness * 0.9;
+  // On the way they are embers: warm, and bright enough to follow.
+  vAlpha *= 1.0 + 1.1 * flight * dusk;
+  vWarm = max(vWarm, flight * dusk * 0.9);
+  vAlpha = mix(vAlpha, mix((0.35 + 0.65 * disc) * (1.0 - under), sea * 0.8, water) * arrive, sunness);
+  // The sun: pale gold at the top, amber, then ember towards the water.
+  vWarm = mix(vWarm, mix(1.0 - smoothstep(0.35, 1.0, above), 0.9, water), sunness);
+  vEmber = mix(1.0 - smoothstep(0.02, 0.62, above), 0.25 + 0.5 * aSun.z, water) * sunness;
 }
 `;
 
@@ -272,6 +305,7 @@ uniform vec3 uColor;
 uniform vec3 uLamp;
 uniform vec3 uScreen;
 uniform vec3 uAccent;
+uniform vec3 uEmber;
 uniform float uGlow;
 uniform float uDim;
 uniform float uFade;
@@ -282,6 +316,7 @@ varying float vHot;
 varying float vBlue;
 varying float vSign;
 varying float vFlash;
+varying float vEmber;
 
 void main() {
   vec2 c = gl_PointCoord - 0.5;
@@ -292,6 +327,7 @@ void main() {
   float soft = exp(-d * d * 16.0);
   float body = mix(crisp, soft, uGlow);
   vec3 col = mix(uColor, uLamp, clamp(vWarm, 0.0, 1.0));
+  col = mix(col, uEmber, clamp(vEmber, 0.0, 1.0));
   col = mix(col, uAccent, vSign * 0.85);
   col = mix(col, uScreen, clamp(vBlue, 0.0, 1.0));
   // A tap's ring catches the light as it passes.
@@ -312,6 +348,8 @@ export type EveningScene = {
 const CAMERA_Z = 10;
 const RAD = Math.PI / 180;
 const LAMP = new THREE.Color("#ffb054");
+/** The sun where it meets the water. */
+const EMBER = new THREE.Color("#ee7a5c");
 /** The screen's light: the brand's screen blue, lifted to read on the dusk. */
 const SCREEN_LIGHT = new THREE.Color("#a6c6ff");
 
@@ -341,7 +379,7 @@ const SIGN_TIME = 1.15;
 
 /** How much each stage follows the phone's tilt, in shader order: the dial
  *  barely, so its hour buttons stay on their arcs. */
-const TILT = [1, 1, 0.2, 0.8, 0.8, 0.6, 1];
+const TILT = [1, 1, 0.2, 0.8, 0.8, 0.6, 1, 0.5];
 
 /** The walk's lights, in the room's own units (see shapes.ts), in the order
  *  of its stops: the screen, the VR corner, the seats, the drinks and the
@@ -361,14 +399,9 @@ const STOP_PART = [1, 4, 2, 5, 3];
  *  never spins the room. */
 const WALK_SPEED = 1.6;
 
-/** The screen's top and bottom edges, in the room's own units. */
-const SCREEN_TOP = (SCREEN.y + SCREEN.h / 2 - 0.9) * ROOM_SCALE;
-const SCREEN_FOOT = (SCREEN.y - SCREEN.h / 2 - 0.9) * ROOM_SCALE;
-const SCREEN_FACE = (SCREEN.z + 0.006) * ROOM_SCALE;
-
-/** The pull back from the screen: quick to start, so the first scroll moves
- *  the camera, and settling gently behind the sofa. */
-const dolly = (t: number) => 1 - (1 - t) * (1 - t);
+/** How far behind its place at the back of the sofa the camera is as the room
+ *  starts to form (metres): it walks in while the points come together. */
+const WALK_IN = 1.5;
 
 /** Gentle motion each shape keeps while it is on screen. The room's own is
  *  in its camera. */
@@ -377,6 +410,8 @@ function sway(stage: number, time: number) {
     case STAGE.room:
     case STAGE.screen:
       return { yaw: 0, pitch: 0 };
+    case STAGE.sun:
+      return { yaw: Math.sin(time * 0.17) * 0.035, pitch: 0 };
     case STAGE.dust:
       return { yaw: Math.sin(time * 0.23) * 0.14, pitch: Math.sin(time * 0.19) * 0.04 };
     case STAGE.stars:
@@ -388,26 +423,6 @@ function sway(stage: number, time: number) {
     default:
       return { yaw: Math.sin(time * 0.06) * 0.5, pitch: Math.sin(time * 0.11) * 0.04 };
   }
-}
-
-const ON = { open: 1, light: 1 };
-
-/** The screen switching on, `g` of the way through (0–1): how far its
- *  picture has opened out of a line across its middle, and how bright it is.
- *  On a first visit it comes on like a television: a bright line opens into
- *  the picture, which catches twice before it stays on. */
-function switchOn(g: number, first: boolean) {
-  if (!first) return { open: smooth(clamp01(g / 0.7)), light: smooth(g) };
-  if (g < 0.1) return { open: 0, light: 0 };
-  if (g < 0.18) return { open: 0.004, light: 1.8 * smooth((g - 0.1) / 0.08) };
-  if (g < 0.42) {
-    const k = (g - 0.18) / 0.24;
-    return { open: 0.004 + 0.996 * (1 - Math.pow(1 - k, 3)), light: 1.8 - 0.8 * k };
-  }
-  if (g < 0.47) return { open: 1, light: 0.14 };
-  if (g < 0.54) return { open: 1, light: 1 };
-  if (g < 0.58) return { open: 1, light: 0.32 };
-  return { open: 1, light: 0.32 + 0.68 * smooth(clamp01((g - 0.58) / 0.16)) };
 }
 
 /** Builds the shapes (in short steps), then the renderer. Throws without WebGL. */
@@ -445,6 +460,7 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
   geometry.setAttribute("aCup", new THREE.BufferAttribute(shapes.cup, 3));
   geometry.setAttribute("aGalaxy", new THREE.BufferAttribute(shapes.galaxy, 3));
   geometry.setAttribute("aScreen", new THREE.BufferAttribute(shapes.screen, 3));
+  geometry.setAttribute("aSun", new THREE.BufferAttribute(shapes.sun, 3));
   const signAttrA = new THREE.BufferAttribute(signA, 3).setUsage(THREE.DynamicDrawUsage);
   const signAttrB = new THREE.BufferAttribute(signB, 3).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("aSignA", signAttrA);
@@ -483,8 +499,9 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
     uHourB: { value: new THREE.Vector4() },
     uArcA: { value: new THREE.Vector4() },
     uArcB: { value: new THREE.Vector4() },
-    uLights: { value: opts.reduced ? 1 : 0 },
-    uOpen: { value: opts.reduced ? 1 : 0 },
+    uLights: { value: 0 },
+    uSet: { value: 0 },
+    uSunDot: { value: 2 },
     uPicture: { value: 0.5 },
     uSignMix: { value: 1 },
     uSignDir: { value: 1 },
@@ -492,6 +509,7 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
     uColor: { value: new THREE.Color("#141a22") },
     uLamp: { value: LAMP.clone() },
     uScreen: { value: SCREEN_LIGHT.clone() },
+    uEmber: { value: EMBER.clone() },
     uAccent: { value: new THREE.Color(firstRgb[0] / 255, firstRgb[1] / 255, firstRgb[2] / 255) },
     uDim: { value: 1 },
     uFade: { value: 1 },
@@ -576,8 +594,6 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
   let signShown = evening.sign.serial;
   let signMix = 1;
   let signDir = evening.sign.dir;
-  // What the words on the hero's screen were last given.
-  const words = { transform: "", opacity: "" };
 
   /** Where every sign point is right now becomes the next morph's start. */
   const settleSign = () => {
@@ -605,14 +621,18 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
           ? evening.anchors.ring
           : stage === STAGE.cup
             ? evening.anchors.cup
-            : null;
+            : stage === STAGE.sun
+              ? evening.anchors.sun
+              : null;
     if (!box) return pose;
     const size =
       stage === STAGE.dust
         ? Math.min(box.w / 2.3, box.h / 2.8)
         : stage === STAGE.ring
           ? box.w * 0.36
-          : Math.min(box.h / 2.1, box.w / 1.9);
+          : stage === STAGE.sun
+            ? box.h / 2
+            : Math.min(box.h / 2.1, box.w / 1.9);
     return { ...pose, x: box.x, y: box.y, size };
   };
 
@@ -633,15 +653,12 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
     const step = Math.min(dt, 0.05);
     time += step * motion;
     if (gathered < 1) {
-      // Hurried: the screen skips its catches and comes straight on.
-      if (evening.skipIntro && longIntro) gathered = Math.max(gathered, 0.58);
-      const span = evening.skipIntro ? 0.35 : longIntro ? 1.4 : 0.8;
+      const span = evening.skipIntro ? 0.5 : longIntro ? 2.2 : 1;
       gathered = Math.min(1, gathered + step / span);
     }
-    const on = opts.reduced ? ON : switchOn(gathered, longIntro);
     uniforms.uAssemble.value = opts.reduced ? 1 : 1 - Math.pow(1 - gathered, 2);
-    uniforms.uLights.value = on.light * evening.lights;
-    uniforms.uOpen.value = on.open;
+    uniforms.uLights.value = evening.lights;
+    uniforms.uSet.value = opts.reduced ? 0 : evening.set;
 
     if (pageLocked()) return;
 
@@ -726,10 +743,10 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
     }
 
     // The morph: reduced motion swaps shapes at the halfway mark, unseen,
-    // and the camera cuts from the screen to the room the same way.
+    // and the camera cuts from the sun to the room the same way.
     const mix = opts.reduced ? (evening.mix < 0.5 ? 0 : 1) : evening.mix;
     const t = smooth(mix);
-    const pull = opts.reduced ? (evening.pull < 0.5 ? 0 : 1) : evening.pull;
+    const enter = opts.reduced ? (evening.enter < 0.5 ? 0 : 1) : evening.enter;
 
     const aspect = width / height;
     const tall = aspect < 0.85;
@@ -738,20 +755,21 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
     // How much of the view is the room's; the rest is another shape's.
     const roomWeight = (inside(evening.from) ? 1 - t : 0) + (inside(evening.to) ? t : 0);
 
-    // The room's camera: up close to the screen in the hero, pulling back to
-    // stand behind the sofa, round the walk, and on into the games.
-    const hero = heroEye(evening.anchors.screen ?? heroBox(tall), fov, tall);
+    // The room's camera: walking in to stand behind the sofa as the hero
+    // scrolls away, round the walk, and on into the games.
     const walkLens = { fov, sx: evening.view.x, sy: evening.view.y };
-    const back = dolly(pull);
-    let eye: Eye = pull < 1 ? mixEye(hero, walkEye(0, walkLens), back) : walkEye(now.rp, walkLens);
+    let eye: Eye = walkEye(now.rp, walkLens);
+    if (enter < 1) {
+      const behind = WALK_IN * (1 - smooth(enter));
+      eye = { ...eye, y: eye.y + behind * 0.2, z: eye.z + behind, dist: eye.dist + behind };
+    }
     // On into the games the eye goes up close to the screen as the room pours
     // back into it (cut at the middle with reduced motion, as the morph is).
     const exit = smooth(opts.reduced ? (evening.exit < 0.5 ? 0 : 1) : evening.exit);
     if (exit > 0) eye = mixEye(eye, exitEye(fov, tall), exit);
-    // Looking round. Up close the eye moves a little round the screen, so the
-    // shelf slides against it; in the room the head turns, and a drag looks
-    // round with the finger.
-    const pivot = pull < 1 ? 1 - back : exit;
+    // Looking round: the head turns, and a drag looks round with the finger.
+    // Up close to the screen the eye moves a little round it instead.
+    const pivot = exit;
     const lean = TILT[STAGE.screen] * (0.35 + 0.65 * (1 - pivot));
     const dYaw = (Math.sin(time * 0.21) * 0.012 + now.tx * 0.08 + now.lookYaw * lean) * motion - now.yaw * (1 - pivot);
     const dPitch = (Math.sin(time * 0.17) * 0.006 - now.ty * 0.04 + now.lookPitch * lean) * motion;
@@ -786,11 +804,15 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
     uniforms.uMetre.value = scale * ROOM_SCALE;
     // A close look holds still enough to read small things (the controllers).
     uniforms.uBreath.value = 0.005 * Math.min(1, 0.32 / pose.size);
-    // Between the screen and the room the points fly straight to their places.
-    uniforms.uSwirl.value = inside(evening.from) && inside(evening.to) ? 0.1 : 1;
+    // Between the screen and the room the points fly straight to their places,
+    // and out of the sun nearly so.
+    uniforms.uSwirl.value = inside(evening.from) && inside(evening.to) ? 0.1 : evening.from === STAGE.sun ? 0.45 : 1;
+    // The sun's dots are as far apart as its size makes them.
+    const sunRadius = (evening.anchors.sun ? evening.anchors.sun.h / 2 : poseFor(STAGE.sun, tall).size) * height;
+    uniforms.uSunDot.value = sunRadius * Math.sqrt(Math.PI / shapes.sunDots) * dpr;
 
     // The walk's stop in focus, once the camera is in the room.
-    const walked = smooth(clamp01((pull - 0.8) / 0.2));
+    const walked = smooth(clamp01((enter - 0.8) / 0.2));
     for (let i = 0; i < STOP_PART.length; i++) {
       const part = STOP_PART[i];
       const w = Math.max(0, 1 - Math.abs(now.rp - (i + 1)) * 1.7) * walked;
@@ -886,34 +908,6 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
       el.style.opacity = shown.toFixed(3);
     }
 
-    // The hero's words stay on the screen as the camera pulls back, shrinking
-    // with it, and fade before their layer lets go of the top of the page.
-    const wordsEl = evening.words;
-    if (wordsEl) {
-      const fade = 1 - smooth(clamp01((evening.pull - 0.015) / 0.13));
-      let transform = "";
-      if (!opts.reduced && fade > 0.001 && evening.pull > 0.0005) {
-        const box = evening.anchors.screen ?? heroBox(tall);
-        const before = (SCREEN.h / (2 * hero.dist * Math.tan((fov / 2) * RAD))) * height;
-        const a = viewed(0, SCREEN_TOP, SCREEN_FACE).z < -camera.near ? toPixels() : null;
-        const b = viewed(0, SCREEN_FOOT, SCREEN_FACE).z < -camera.near ? toPixels() : null;
-        if (a && b && before > 1) {
-          const k = Math.max(0.05, (b.y - a.y) / before);
-          const dx = (a.x + b.x) / 2 - box.x * width;
-          const dy = (a.y + b.y) / 2 - box.y * height;
-          transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${k.toFixed(4)})`;
-        }
-      }
-      if (transform !== words.transform) {
-        wordsEl.style.transform = transform;
-        words.transform = transform;
-      }
-      const opacity = fade.toFixed(3);
-      if (opacity !== words.opacity) {
-        wordsEl.style.opacity = opacity;
-        words.opacity = opacity;
-      }
-    }
   };
 
   const dispose = () => {
@@ -926,10 +920,6 @@ export async function createScene(host: HTMLElement, opts: { count: number; redu
       el.style.visibility = "hidden";
       el.style.opacity = "0";
       delete el.dataset.edge;
-    }
-    if (evening.words) {
-      evening.words.style.removeProperty("transform");
-      evening.words.style.removeProperty("opacity");
     }
   };
 

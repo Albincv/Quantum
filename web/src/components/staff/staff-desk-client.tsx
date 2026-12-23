@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -30,6 +30,7 @@ import {
 import { Field, Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/components/auth-provider";
+import { CupsPanel, type AdminTournamentsSnapshot } from "@/components/staff/cups-panel";
 import { StaffNoAccess, StaffSignIn } from "@/components/staff/staff-sign-in";
 import { BrandMark } from "@/components/wordmark";
 import {
@@ -47,7 +48,6 @@ import {
   endTimeFromStart,
   formatDateLabel,
   formatDurationLabel,
-  formatStampLabel12,
   formatTime12,
   formatTimeRange12,
   inr,
@@ -68,7 +68,10 @@ type AdminOverview = {
   stats: {
     active: number;
     checked_in: number;
+    /** Payments the desk has confirmed. */
     revenue: number;
+    /** Booked for the day but not paid yet. */
+    due: number;
     members: number;
   };
   bookings: ApiBooking[];
@@ -113,55 +116,6 @@ type AdminOverview = {
   }>;
 };
 
-type AdminTournament = {
-  id: string;
-  title: string;
-  game: string;
-  status: string;
-  status_label: string;
-  starts_at: string;
-  capacity: number;
-  approved: number;
-  pending: number;
-  waitlist: number;
-  bracket: number;
-  registration_open: boolean;
-  champion_username: string | null;
-};
-
-type AdminRegistration = {
-  id: string;
-  tournament_id: string;
-  status: string;
-  seed: number | null;
-  checked_in: number;
-  name: string;
-  username: string;
-  member_id: string;
-};
-
-type AdminMatch = {
-  id: string;
-  tournament_id: string;
-  round_no: number;
-  round_label: string;
-  match_no: number;
-  status: string;
-  player1_registration_id: string | null;
-  player2_registration_id: string | null;
-  player1_username: string | null;
-  player2_username: string | null;
-  score1: number | null;
-  score2: number | null;
-};
-
-/** adminSnapshot() sends three flat lists; they are grouped per cup below. */
-type AdminTournamentsSnapshot = {
-  tournaments: AdminTournament[];
-  registrations: AdminRegistration[];
-  matches: AdminMatch[];
-};
-
 type ScanResult = {
   member: ApiUser;
   reservation: ApiBooking | null;
@@ -172,6 +126,8 @@ type Confirmation = {
   title: string;
   body: string;
   action: string;
+  /** Good news (a payment), not something being taken away. */
+  good?: boolean;
   run: () => Promise<void>;
 };
 
@@ -251,9 +207,6 @@ export function StaffDeskClient() {
   // Announcement create
   const [newsTitle, setNewsTitle] = useState("");
   const [newsMessage, setNewsMessage] = useState("");
-
-  // Match score inputs
-  const [scoreMap, setScoreMap] = useState<Record<string, { s1: string; s2: string }>>({});
 
   const isStaff = user?.role === "staff";
   const requestKey = `${date}|${version}`;
@@ -410,9 +363,22 @@ export function StaffDeskClient() {
     return runAction(
       `booking-${id}`,
       () => post(`/api/admin/bookings/${id}/status`, { status }),
-      `Booking marked ${status}.`,
+      status === "Completed" ? "Payment confirmed and added to revenue." : `Booking marked ${status}.`,
       "Could not update the booking.",
     );
+  }
+
+  /** Taking the payment closes the booking for good, so the amount is read back first. */
+  function askPayment(b: ApiBooking) {
+    setConfirming({
+      title: `${inr(b.final_amount)} received?`,
+      body: `${b.customer_name} · ${b.booking_reference}. This adds the payment to revenue, ends the session and gives the member their points. It can't be undone.`,
+      action: "Confirm payment",
+      good: true,
+      run: async () => {
+        await handleBookingStatus(b.id, "Completed");
+      },
+    });
   }
 
   async function handleCreatePromo(e: React.FormEvent) {
@@ -447,16 +413,6 @@ export function StaffDeskClient() {
     }
   }
 
-  // Group the flat snapshot by cup.
-  const cups = useMemo(() => {
-    if (!trnData) return [];
-    return trnData.tournaments.map((t) => ({
-      ...t,
-      registrations: trnData.registrations.filter((r) => r.tournament_id === t.id),
-      matches: trnData.matches.filter((m) => m.tournament_id === t.id),
-    }));
-  }, [trnData]);
-
   /* ---------------------------------------------------------------- gates */
 
   if (!ready) {
@@ -470,11 +426,15 @@ export function StaffDeskClient() {
   if (!user) return <StaffSignIn />;
   if (!isStaff) return <StaffNoAccess />;
 
-  const stats = overview
+  const stats: Array<{ k: string; v: string | number; note?: string }> = overview
     ? [
         { k: "Active bookings", v: overview.stats.active },
         { k: "Checked in", v: overview.stats.checked_in },
-        { k: "Revenue", v: inr(overview.stats.revenue) },
+        {
+          k: "Revenue",
+          v: inr(overview.stats.revenue),
+          note: overview.stats.due > 0 ? `${inr(overview.stats.due)} not paid yet` : undefined,
+        },
         { k: "Members", v: overview.stats.members.toLocaleString("en-IN") },
       ]
     : [];
@@ -527,6 +487,7 @@ export function StaffDeskClient() {
               <div key={s.k} className="flex flex-col gap-1 bg-surface p-4 sm:p-5">
                 <dt className="text-xs text-fg-subtle">{s.k}</dt>
                 <dd className="text-2xl font-medium tracking-tight text-fg tnum">{s.v}</dd>
+                {s.note ? <dd className="text-xs text-fg-muted tnum">{s.note}</dd> : null}
               </div>
             ))}
           </dl>
@@ -615,9 +576,9 @@ export function StaffDeskClient() {
                             <Button
                               size="sm"
                               disabled={busyKey === `booking-${scanResult.reservation.id}`}
-                              onClick={() => void handleBookingStatus(scanResult.reservation!.id, "Completed")}
+                              onClick={() => askPayment(scanResult.reservation!)}
                             >
-                              Complete
+                              Confirm payment
                             </Button>
                           )}
                         </div>
@@ -861,9 +822,9 @@ export function StaffDeskClient() {
                           <Button
                             size="sm"
                             disabled={busyKey === `booking-${b.id}`}
-                            onClick={() => void handleBookingStatus(b.id, "Completed")}
+                            onClick={() => askPayment(b)}
                           >
-                            Complete
+                            Confirm payment
                           </Button>
                         )}
                       </div>
@@ -1035,242 +996,15 @@ export function StaffDeskClient() {
 
           {/* ------------------------------------------------ tournaments */}
           <TabsContent value="tournaments" className="flex flex-col gap-4">
-            {cups.length === 0 ? (
-              <Empty>{loading ? "Loading…" : "No cups yet."}</Empty>
-            ) : (
-              cups.map((t) => (
-                <section key={t.id} className="surface flex flex-col gap-6 rounded-2xl p-5 sm:p-6">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-heading text-lg">{t.title}</h2>
-                        <Badge variant={statusVariant(t.status_label)}>{t.status_label}</Badge>
-                      </div>
-                      <p className="mt-1 text-xs text-fg-muted tnum">
-                        {t.game} · {formatStampLabel12(t.starts_at)} · {t.approved}/{t.capacity} approved
-                        {t.pending ? ` · ${t.pending} pending` : ""}
-                        {t.waitlist ? ` · ${t.waitlist} waiting` : ""}
-                        {t.champion_username ? ` · champion @${t.champion_username}` : ""}
-                      </p>
-                    </div>
-                    {t.status !== "Completed" && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {t.bracket === 0 && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              disabled={busyKey === `cup-${t.id}`}
-                              onClick={() =>
-                                setConfirming({
-                                  title: "Generate the bracket?",
-                                  body: `This locks the ${t.approved} approved players into ${t.title}. Registration closes and it can't be undone.`,
-                                  action: "Generate",
-                                  run: async () => {
-                                    await runAction(
-                                      `cup-${t.id}`,
-                                      () => post(`/api/admin/tournaments/${t.id}/bracket`),
-                                      "Bracket generated.",
-                                      "Could not generate the bracket.",
-                                    );
-                                  },
-                                })
-                              }
-                            >
-                              Generate bracket
-                            </Button>
-                            {(["Open", "Closed"] as const).map((st) => (
-                              <Button
-                                key={st}
-                                size="sm"
-                                variant="ghost"
-                                disabled={t.status === st || busyKey === `cup-${t.id}`}
-                                onClick={() =>
-                                  void runAction(
-                                    `cup-${t.id}`,
-                                    () => post(`/api/admin/tournaments/${t.id}/status`, { status: st }),
-                                    st === "Open" ? "Registration opened." : "Registration closed.",
-                                    "Could not change the cup status.",
-                                  )
-                                }
-                              >
-                                {st === "Open" ? "Open registration" : "Close registration"}
-                              </Button>
-                            ))}
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {t.registrations.length > 0 && (
-                    <div>
-                      <h3 className="mb-2 text-[0.8125rem] font-medium text-fg-muted">Registrations</h3>
-                      <ul className="flex flex-col gap-1.5">
-                        {t.registrations.map((reg) => (
-                          <li
-                            key={reg.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-white/[0.02] px-4 py-2.5"
-                          >
-                            <span className="min-w-0 text-sm">
-                              <span className="text-fg">@{reg.username}</span>{" "}
-                              <span className="text-fg-subtle">
-                                {reg.name}
-                                {reg.seed ? ` · seed ${reg.seed}` : ""}
-                                {reg.checked_in ? " · checked in" : ""}
-                              </span>
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              {reg.status === "Pending" ? (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    disabled={busyKey === `reg-${reg.id}`}
-                                    onClick={() =>
-                                      void runAction(
-                                        `reg-${reg.id}`,
-                                        () =>
-                                          post(`/api/admin/tournaments/${t.id}/registrations/${reg.id}`, {
-                                            action: "approve",
-                                          }),
-                                        `@${reg.username} approved.`,
-                                        "Could not approve.",
-                                      )
-                                    }
-                                  >
-                                    Approve
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={busyKey === `reg-${reg.id}`}
-                                    onClick={() =>
-                                      void runAction(
-                                        `reg-${reg.id}`,
-                                        () =>
-                                          post(`/api/admin/tournaments/${t.id}/registrations/${reg.id}`, {
-                                            action: "reject",
-                                          }),
-                                        `@${reg.username} rejected.`,
-                                        "Could not reject.",
-                                      )
-                                    }
-                                  >
-                                    Reject
-                                  </Button>
-                                </>
-                              ) : (
-                                <Badge variant={statusVariant(reg.status)}>{reg.status}</Badge>
-                              )}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {t.matches.length > 0 && (
-                    <div>
-                      <h3 className="mb-2 text-[0.8125rem] font-medium text-fg-muted">Matches</h3>
-                      <ul className="flex flex-col gap-1.5">
-                        {t.matches.map((m) => {
-                          const val = scoreMap[m.id] || {
-                            s1: String(m.score1 ?? 0),
-                            s2: String(m.score2 ?? 0),
-                          };
-                          const ready = Boolean(m.player1_registration_id && m.player2_registration_id);
-                          return (
-                            <li
-                              key={m.id}
-                              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-white/[0.02] px-4 py-3"
-                            >
-                              <div className="min-w-0 text-sm">
-                                <p className="text-fg">
-                                  @{m.player1_username || "TBD"} <span className="text-fg-subtle">vs</span> @
-                                  {m.player2_username || "TBD"}
-                                </p>
-                                <p className="mt-0.5 flex items-center gap-2 text-xs text-fg-subtle">
-                                  {m.round_label} · match {m.match_no}
-                                  <Badge variant={statusVariant(m.status)}>{m.status}</Badge>
-                                  {m.status === "Completed" && (
-                                    <span className="font-mono text-fg-muted tnum">
-                                      {m.score1 ?? 0}–{m.score2 ?? 0}
-                                    </span>
-                                  )}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                {m.status === "Scheduled" && ready && (
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    disabled={busyKey === `match-${m.id}`}
-                                    onClick={() =>
-                                      void runAction(
-                                        `match-${m.id}`,
-                                        () => post(`/api/admin/tournaments/${t.id}/matches/${m.id}`, { action: "start" }),
-                                        "Match started.",
-                                        "Could not start the match.",
-                                      )
-                                    }
-                                  >
-                                    Start
-                                  </Button>
-                                )}
-                                {["Scheduled", "Live"].includes(m.status) && ready && (
-                                  <>
-                                    <Input
-                                      type="number"
-                                      min={0}
-                                      value={val.s1}
-                                      aria-label={`Score for @${m.player1_username || "player 1"}`}
-                                      onChange={(e) =>
-                                        setScoreMap((prev) => ({ ...prev, [m.id]: { ...val, s1: e.target.value } }))
-                                      }
-                                      className="h-9 w-14 text-center font-mono"
-                                    />
-                                    <span className="text-fg-subtle">–</span>
-                                    <Input
-                                      type="number"
-                                      min={0}
-                                      value={val.s2}
-                                      aria-label={`Score for @${m.player2_username || "player 2"}`}
-                                      onChange={(e) =>
-                                        setScoreMap((prev) => ({ ...prev, [m.id]: { ...val, s2: e.target.value } }))
-                                      }
-                                      className="h-9 w-14 text-center font-mono"
-                                    />
-                                    <Button
-                                      size="sm"
-                                      disabled={busyKey === `match-${m.id}`}
-                                      onClick={() =>
-                                        void runAction(
-                                          `match-${m.id}`,
-                                          () =>
-                                            post(`/api/admin/tournaments/${t.id}/matches/${m.id}`, {
-                                              action: "result",
-                                              score1: Number(val.s1),
-                                              score2: Number(val.s2),
-                                            }),
-                                          "Result recorded.",
-                                          "Could not record the result.",
-                                        )
-                                      }
-                                    >
-                                      Record
-                                    </Button>
-                                  </>
-                                )}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  )}
-                </section>
-              ))
-            )}
+            <CupsPanel
+              data={trnData}
+              loading={loading}
+              desk={{
+                busyKey,
+                confirm: setConfirming,
+                run: (key, path, body, success, fallback) => runAction(key, () => post(path, body), success, fallback),
+              }}
+            />
           </TabsContent>
 
           {/* ------------------------------------------------ café & messages */}
@@ -1412,7 +1146,7 @@ export function StaffDeskClient() {
               Back
             </Button>
             <Button
-              variant="danger"
+              variant={confirming?.good ? "primary" : "danger"}
               disabled={Boolean(busyKey)}
               onClick={async () => {
                 const job = confirming;

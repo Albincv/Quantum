@@ -54,6 +54,16 @@ export function TournamentsClient() {
             </Button>
           }
         >
+          {data?.invitations.map((invitation) => (
+            <Link
+              key={invitation.registration_id}
+              href={`/arena?cup=${encodeURIComponent(invitation.tournament_id)}`}
+              className="mb-2 block rounded-xl border border-lamp/35 bg-lamp/[0.08] p-4 text-sm text-fg transition-colors outline-none hover:border-lamp/60 focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              @{invitation.username} wants you as their partner in {invitation.title}.{" "}
+              <span className="text-lamp-soft">Answer in the Arena</span>
+            </Link>
+          ))}
           {loadingFirst ? (
             <LoadingRows rows={2} />
           ) : profile.error && !data ? (
@@ -76,10 +86,12 @@ export function TournamentsClient() {
                     <div className="min-w-0">
                       <p className="truncate text-[0.9375rem] font-medium text-fg">{t.title}</p>
                       <p className="mt-1 text-[0.8125rem] text-fg-muted">
-                        {t.game}, {formatStampLabel12(t.starts_at)}
+                        {t.game}
+                        {t.starts_at ? `, ${formatStampLabel12(t.starts_at)}` : ""}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
+                      {t.needs_partner && <Badge>Needs a partner</Badge>}
                       {t.checked_in && <Badge variant="success">Checked in</Badge>}
                       <Badge variant={statusVariant(t.status)}>{t.status}</Badge>
                     </div>

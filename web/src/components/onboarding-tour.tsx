@@ -28,7 +28,7 @@ const STEPS: Step[] = [
   },
   {
     targets: ['[data-tour="arena"]', '[data-tour="menu"]'],
-    title: "Monthly tournaments",
+    title: "Tournaments",
     body: "Join the cup, follow the bracket and see the hall of fame in the Arena.",
   },
 ];

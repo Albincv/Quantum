@@ -205,11 +205,37 @@ export type OpenTonightResponse = {
 
 /* ------------------------------------------------------------------ tournaments */
 
-export type TournamentPlayer = {
+export type CupPlayer = { username: string; avatar: string };
+
+/** One side of a match: a player, or in a 2v2 cup a team of two. */
+export type TournamentPlayer = CupPlayer & {
   id: string;
-  username: string;
-  avatar: string;
+  partner: CupPlayer | null;
   seed: number | null;
+};
+
+/** What every cup shows, in a list or on its own page. */
+export type TournamentFacts = {
+  id: string;
+  title: string;
+  game: string;
+  format: string;
+  /** Players on a side: 1 for 1v1, 2 for 2v2. The capacity counts sides. */
+  team_size: number;
+  /** null for a cup that is on without a date. */
+  starts_at: string | null;
+  /** When its final was decided. */
+  completed_at: string | null;
+  /** Whether the site counts down to the start. */
+  countdown: boolean;
+  entry_fee: number;
+  prize: string;
+  capacity: number;
+  status: string;
+  status_label: string;
+  registration_open: boolean;
+  current_round: string | null;
+  entries: number;
 };
 
 export type TournamentMatch = {
@@ -220,6 +246,8 @@ export type TournamentMatch = {
   status: "Pending" | "Scheduled" | "Live" | "Completed" | "Bye" | string;
   scheduled_at: string | null;
   station: string;
+  /** Won because the other side wasn't there. */
+  walkover: boolean;
   score1: number | null;
   score2: number | null;
   winner_registration_id: string | null;
@@ -228,22 +256,9 @@ export type TournamentMatch = {
 };
 
 /** One row of GET /api/tournaments. */
-export type TournamentSummary = {
-  id: string;
-  title: string;
-  game: string;
-  format: string;
-  starts_at: string;
-  entry_fee: number;
-  prize: string;
-  capacity: number;
-  status: string;
-  status_label: string;
-  current_round: string | null;
-  entries: number;
+export type TournamentSummary = TournamentFacts & {
   approved: number;
   waitlist: number;
-  registration_open: boolean;
   joined: boolean;
   my_status: string | null;
   champion: string | null;
@@ -255,21 +270,9 @@ export type TournamentRegistration = TournamentPlayer & {
 };
 
 /** GET /api/tournaments/:id → tournament. */
-export type TournamentDetail = {
-  id: string;
-  title: string;
-  game: string;
-  format: string;
-  starts_at: string;
-  entry_fee: number;
-  prize: string;
-  capacity: number;
+export type TournamentDetail = TournamentFacts & {
   station: string;
   match_minutes: number;
-  status: string;
-  status_label: string;
-  registration_open: boolean;
-  current_round: string | null;
   progress: { completed: number; total: number; percent: number };
   players: TournamentRegistration[];
   waitlist: Array<TournamentRegistration & { position: number }>;
@@ -287,24 +290,40 @@ export type TournamentDetail = {
   };
   now_playing: TournamentMatch | null;
   up_next: TournamentMatch | null;
-  champion: { username: string; avatar: string } | null;
+  champion: (CupPlayer & { partner: CupPlayer | null }) | null;
   you: {
     registration: {
       id: string;
       status: string;
       seed: number | null;
+      /** You; team_checked_in is everyone on your side. */
       checked_in: boolean;
+      team_checked_in: boolean;
+      complete: boolean;
       created_at: string;
     } | null;
+    role: "captain" | "partner" | null;
+    /** The other half of your team in a 2v2 cup. */
+    partner: { status: "None" | "Looking" | "Invited" | "Accepted"; player: CupPlayer | null } | null;
+    /** Teams that asked you to be their second player. */
+    invitations: Array<CupPlayer & { registration_id: string }>;
     waitlist_position?: number | null;
     next_match?: TournamentMatch | null;
     journey?: { ended: boolean; champion: boolean; reached: string | null };
-    can_check_in?: boolean;
+    can_register: boolean;
+    waitlisted: boolean;
+    can_choose_partner: boolean;
+    can_check_in: boolean;
+    check_in_note: string;
     can_withdraw: boolean;
-    can_register?: boolean;
-    waitlisted?: boolean;
   } | null;
 };
+
+/** "@ann", or "@ann & @ben" for a team. */
+export function sideName(side: { username: string; partner?: { username: string } | null } | null | undefined): string {
+  if (!side) return "To be decided";
+  return side.partner ? `@${side.username} & @${side.partner.username}` : `@${side.username}`;
+}
 
 export type HallOfFameEntry = {
   id: string;
@@ -313,6 +332,7 @@ export type HallOfFameEntry = {
   month: string;
   username: string;
   avatar: string;
+  partner: CupPlayer | null;
 };
 
 export type TournamentsResponse = {
@@ -338,12 +358,14 @@ export type MemberTournamentProfile = {
     matches: number;
   };
   achievements: Array<{ id: string; label: string; note: string; earned: boolean }>;
+  invitations: Array<CupPlayer & { registration_id: string; tournament_id: string; title: string }>;
   active: Array<{
     tournament_id: string;
     title: string;
     game: string;
-    starts_at: string;
+    starts_at: string | null;
     status: string;
+    needs_partner: boolean;
     checked_in: boolean;
   }>;
   history: Array<{

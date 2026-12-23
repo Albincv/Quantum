@@ -77,15 +77,6 @@ function ribbon(line: Pt[], half: number): [Pt[], Pt[]] {
   return [left, right];
 }
 
-function spiral(cx: number, cy: number, r0: number, r1: number, turns: number, start: number, dir = 1, n = 60): Pt[] {
-  return Array.from({ length: n + 1 }, (_, i) => {
-    const t = i / n;
-    const a = start + dir * t * turns * TAU;
-    const r = r0 + (r1 - r0) * t;
-    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
-  });
-}
-
 function polygon(cx: number, cy: number, r: number, sides: number, turn: number): Pt[] {
   return Array.from({ length: sides + 1 }, (_, i) => {
     const a = turn + (i * TAU) / sides;
@@ -373,64 +364,107 @@ function web(): Pt[][] {
   return paths;
 }
 
-function blade(): Pt[][] {
-  return [
-    circle(0, 0.04, 0.9, 64),
-    [
-      [0, 1.26],
-      [0.075, 0.96],
-      [0.075, -0.4],
-      [-0.075, -0.4],
-      [-0.075, 0.96],
-      [0, 1.26],
-    ],
-    [
-      [0, 0.94],
-      [0, -0.32],
-    ],
-    rect(-0.44, -0.5, 0.44, -0.42),
-    [
-      [-0.035, -0.5],
-      [-0.035, -0.92],
-    ],
-    [
-      [0.035, -0.5],
-      [0.035, -0.92],
-    ],
-    circle(0, -1.0, 0.08, 20),
-  ];
-}
-
-function staff(): Pt[][] {
-  const [a, b] = ribbon(
-    [
-      [-0.78, -1.22],
-      [0.78, 1.22],
-    ],
-    0.035,
-  );
-  const paths: Pt[][] = [a, b];
-  // Bands near either end.
-  for (const t of [0.06, 0.11, 0.89, 0.94]) {
-    const x = -0.78 + 1.56 * t;
-    const y = -1.22 + 2.44 * t;
+/** A loop in the track, taken flat out. */
+function loop(): Pt[][] {
+  const cx = 0.04;
+  const cy = 0.12;
+  const r = 0.66;
+  const line: Pt[] = [];
+  const foot = cy - r * 1.12;
+  for (let i = 0; i <= 12; i++) line.push([-1 + (i / 12) * (cx - 0.13 + 1), foot]);
+  // Round once, drifting right, so the way out passes in front of the way in.
+  for (let i = 1; i <= 72; i++) {
+    const t = i / 72;
+    const a = rad(-90) + t * TAU;
+    line.push([cx + Math.cos(a) * r + (t - 0.5) * 0.26, cy + Math.sin(a) * r * 1.12]);
+  }
+  for (let i = 1; i <= 12; i++) line.push([cx + 0.13 + (i / 12) * (1 - cx - 0.13), foot]);
+  const [outer, inner] = ribbon(line, 0.065);
+  const paths: Pt[][] = [outer, inner];
+  // Boards across the track, round the loop.
+  for (let i = 16; i < 84; i += 4) paths.push([outer[i], inner[i]]);
+  // The air it leaves behind.
+  for (const [x, y, w] of [
+    [-0.98, 0.52, 0.3],
+    [-0.9, 0.3, 0.16],
+    [-0.98, 0.1, 0.24],
+    [0.66, 1.08, 0.3],
+    [0.78, 0.9, 0.18],
+  ]) {
     paths.push([
-      [x - 0.07, y + 0.045],
-      [x + 0.07, y - 0.045],
+      [x, y],
+      [x + w, y],
     ]);
   }
-  // Clouds: curls with a trailing wisp.
-  const cloud = (cx: number, cy: number, r: number, dir: number) => {
-    const curl = spiral(cx, cy, 0.03, r, 1.4, dir > 0 ? 0 : Math.PI, dir);
-    const end = curl[curl.length - 1];
-    paths.push(curl);
-    paths.push(
-      curve([end, [end[0] - dir * r * 1.2, end[1] - r * 0.4], [end[0] - dir * r * 2.4, end[1] - r * 0.1]], false, 10),
-    );
-  };
-  cloud(-0.42, 0.56, 0.3, 1);
-  cloud(0.48, -0.44, 0.34, -1);
-  cloud(0.52, 0.86, 0.18, -1);
+  // The ground under it.
+  paths.push([
+    [-1, foot - 0.22],
+    [1, foot - 0.22],
+  ]);
+  return paths;
+}
+
+/** An island road, down from the volcano to the shore. */
+function islandRoad(): Pt[][] {
+  const shore = 0.02;
+  const paths: Pt[][] = [
+    // The volcano and the hills beside it.
+    [
+      [-1, 0.16],
+      [-0.7, 0.42],
+      [-0.52, 0.36],
+      [-0.12, 1.0],
+      [-0.02, 0.93],
+      [0.1, 0.95],
+      [0.2, 1.02],
+      [0.56, 0.44],
+      [0.74, 0.54],
+      [1, 0.24],
+    ],
+    [
+      [-1, shore],
+      [1, shore],
+    ],
+    // Ridges running down it.
+    curve([
+      [-0.04, 0.8],
+      [-0.12, 0.56],
+      [-0.3, 0.3],
+    ]),
+    curve([
+      [0.12, 0.8],
+      [0.16, 0.52],
+      [0.34, 0.26],
+    ]),
+  ];
+  // The road, wide at our feet and a thread at the shore.
+  const left: Pt[] = [];
+  const right: Pt[] = [];
+  const middle: Pt[] = [];
+  for (let i = 0; i <= 48; i++) {
+    const t = i / 48;
+    const near = (1 - t) ** 1.7;
+    const x = Math.sin(t * Math.PI * 2.1 + 0.5) * (0.06 + 0.42 * (1 - t)) - 0.12 * near;
+    const y = -1.28 + (shore + 1.28) * (1 - (1 - t) ** 1.55);
+    const half = 0.012 + 0.34 * near;
+    left.push([x - half, y]);
+    right.push([x + half, y]);
+    middle.push([x, y]);
+  }
+  paths.push(left, right);
+  for (let i = 2; i < 34; i += 6) paths.push(middle.slice(i, i + 4));
+  // Water either side of it.
+  for (const [x, y, w] of [
+    [-0.98, -0.16, 0.36],
+    [0.6, -0.14, 0.4],
+    [0.74, -0.3, 0.26],
+    [-0.98, -0.34, 0.2],
+  ]) {
+    paths.push([
+      [x, y],
+      [x + w, y],
+    ]);
+  }
   return paths;
 }
 
@@ -444,8 +478,8 @@ export const SIGNS: Sign[] = [
   { slug: "gtav", rgb: [154, 224, 106], paths: skyline() },
   { slug: "gtavi", rgb: [255, 126, 182], paths: sunset() },
   { slug: "spiderman2", rgb: [255, 61, 94], paths: web() },
-  { slug: "eldenring", rgb: [242, 195, 107], paths: blade() },
-  { slug: "wukong", rgb: [255, 176, 61], paths: staff() },
+  { slug: "sonicfrontiers", rgb: [74, 144, 255], paths: loop() },
+  { slug: "motorfest", rgb: [255, 176, 61], paths: islandRoad() },
 ];
 
 /** A game's sign, or the first one for a game without its own. */

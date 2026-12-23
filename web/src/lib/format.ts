@@ -76,6 +76,16 @@ export function formatStampLabel12(stamp: string): string {
   return time ? `${formatDateLabel(date)} at ${formatTime12(time)}` : formatDateLabel(date);
 }
 
+/** When a cup is, as a label and a value: its start, that it is being played,
+ *  or the day it was. A cup can be on without a date. */
+export function cupWhen(cup: { status: string; starts_at: string | null; completed_at: string | null }): { label: string; value: string } {
+  if (cup.status === "Completed") {
+    return { label: "Played", value: formatDateLabel((cup.completed_at ?? cup.starts_at ?? "").split(" ")[0]) || "Finished" };
+  }
+  if (cup.status === "Live") return { label: "Started", value: "On now" };
+  return { label: "Starts", value: cup.starts_at ? formatStampLabel12(cup.starts_at) : "Date to follow" };
+}
+
 export function isoDateOffset(days: number): string {
   const date = new Date();
   date.setHours(12, 0, 0, 0);

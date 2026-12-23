@@ -40,10 +40,19 @@ const TIERS = [
 
 const AVATARS = ['knight', 'visor', 'arcanist', 'corsair', 'shinobi', 'tiger', 'visitor', 'reaper', 'wyrm', 'orbiter', 'raider', 'oni', 'phoenix', 'wolf', 'imp'];
 
+// How a cup is played follows from its game: football and wrestling are two against
+// two, everything else is one against one.
+const TEAM_GAMES = [/\bfc\s*26\b/i, /\bwwe\b/i];
+
+function teamSizeFor(game) {
+  return TEAM_GAMES.some((pattern) => pattern.test(String(game || ''))) ? 2 : 1;
+}
+
+// A cup's capacity counts entries: players in a 1v1 cup, teams in a 2v2 one.
 const TOURNAMENT_SEEDS = [
-  { id: 'trn_fc26', title: 'FC 26 Monthly Cup', game: 'EA FC 26', format: 'Single elimination · 8 players', starts_at: '2026-12-12 19:00', entry_fee: 150, prize: '₹4,000 prize pool', capacity: 8, accent: '#b39aff', sort: 1 },
-  { id: 'trn_mk1', title: 'MK1 Monthly Cup', game: 'Mortal Kombat 1', format: 'Single elimination · 8 players', starts_at: '2027-01-09 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 2 },
-  { id: 'trn_wwe', title: 'WWE 2K26 Monthly Cup', game: 'WWE 2K26', format: 'Single elimination · 8 players', starts_at: '2027-02-13 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 3 }
+  { id: 'trn_fc26', title: 'FC 26 Monthly Cup', game: 'EA FC 26', format: 'Single elimination · 4 teams of 2', team_size: 2, starts_at: '2026-12-12 19:00', entry_fee: 150, prize: '₹4,000 prize pool', capacity: 4, accent: '#b39aff', sort: 1 },
+  { id: 'trn_mk1', title: 'MK1 Monthly Cup', game: 'Mortal Kombat 1', format: 'Single elimination · 8 players', team_size: 1, starts_at: '2027-01-09 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 8, accent: '#b39aff', sort: 2 },
+  { id: 'trn_wwe', title: 'WWE 2K26 Monthly Cup', game: 'WWE 2K26', format: 'Single elimination · 4 teams of 2', team_size: 2, starts_at: '2027-02-13 19:00', entry_fee: 150, prize: '₹3,000 prize pool', capacity: 4, accent: '#b39aff', sort: 3 }
 ];
 
 const REFERRAL_MILESTONES = [
@@ -287,6 +296,25 @@ ensureColumn('tournaments', 'registration_closes_at', 'TEXT');
 ensureColumn('tournaments', 'current_round', 'TEXT');
 ensureColumn('tournaments', 'champion_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
 ensureColumn('tournaments', 'completed_at', 'TEXT');
+// Players on one side of a match: 1 for 1v1, 2 for 2v2.
+ensureColumn('tournaments', 'team_size', 'INTEGER NOT NULL DEFAULT 1');
+// The desk's switch: an off cup is not on the site and takes no entries.
+// A cup may have no date yet; its starts_at is then an empty string.
+ensureColumn('tournaments', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
+ensureColumn('tournaments', 'countdown', 'INTEGER NOT NULL DEFAULT 1');
+ensureColumn('tournaments', 'champion_partner_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
+// In a 2v2 cup one entry is one team: user_id entered it, and partner_user_id plays beside
+// them. partner_status is Invited, Accepted, Looking (pair me up), or NULL (none chosen yet).
+ensureColumn('tournament_registrations', 'partner_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL');
+ensureColumn('tournament_registrations', 'partner_status', 'TEXT');
+ensureColumn('tournament_registrations', 'partner_checked_in', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('tournament_matches', 'walkover', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('tournament_results', 'points_awarded', 'INTEGER NOT NULL DEFAULT 0');
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_tournament_partner
+  ON tournament_registrations(tournament_id, partner_user_id)
+  WHERE partner_status = 'Accepted' AND status IN ('Pending', 'Approved', 'Waitlist')
+`);
 
 const hadXpDelta = db.prepare('PRAGMA table_info(loyalty_transactions)').all()
   .some((column) => column.name === 'xp_delta');
@@ -724,13 +752,13 @@ function offerWaitlist(date, freedTime) {
 }
 
 const insertTournamentSeed = db.prepare(`
-  INSERT OR IGNORE INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order, station, match_minutes)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, 'PS5-01', 20)
+  INSERT OR IGNORE INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order, team_size, station, match_minutes)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, ?, 'PS5-01', 20)
 `);
 for (const tournament of TOURNAMENT_SEEDS) {
   insertTournamentSeed.run(
     tournament.id, tournament.title, tournament.game, tournament.format, tournament.starts_at,
-    tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.sort
+    tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.sort, tournament.team_size
   );
 }
 
@@ -740,13 +768,13 @@ if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_seed_v2'").get()
   const normalizeSeed = db.prepare(`
     UPDATE tournaments
     SET title = ?, game = ?, format = ?, starts_at = ?, entry_fee = ?, prize = ?, capacity = ?,
-      station = 'PS5-01', match_minutes = 20, accent = ?
+      team_size = ?, station = 'PS5-01', match_minutes = 20, accent = ?
     WHERE id = ? AND status = 'Open'
   `);
   for (const tournament of TOURNAMENT_SEEDS) {
     normalizeSeed.run(
       tournament.title, tournament.game, tournament.format, tournament.starts_at,
-      tournament.entry_fee, tournament.prize, tournament.capacity, tournament.accent, tournament.id
+      tournament.entry_fee, tournament.prize, tournament.capacity, tournament.team_size, tournament.accent, tournament.id
     );
   }
   db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_seed_v2', 'done')").run();
@@ -760,6 +788,41 @@ if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_registrations_v1
     FROM tournament_entries
   `).run();
   db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_registrations_v1', 'done')").run();
+}
+
+// Football and wrestling cups became 2v2. One that has not been drawn yet takes the same
+// number of players as before, as half as many teams. Anyone already entered keeps their
+// entry, but needs a partner before the desk can confirm it. A drawn cup plays out as it is.
+if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'tournament_teams_v1'").get()) {
+  db.exec('BEGIN');
+  try {
+    const undrawn = db.prepare(`
+      SELECT * FROM tournaments t
+      WHERE t.team_size = 1 AND t.status IN ('Open', 'Closed')
+        AND NOT EXISTS (SELECT 1 FROM tournament_matches m WHERE m.tournament_id = t.id)
+    `).all().filter((tournament) => teamSizeFor(tournament.game) === 2);
+    for (const tournament of undrawn) {
+      const teams = Math.max(2, Math.floor(tournament.capacity / 2));
+      db.prepare('UPDATE tournaments SET team_size = 2, capacity = ?, format = ? WHERE id = ?')
+        .run(teams, `Single elimination · ${teams} teams of 2`, tournament.id);
+      db.prepare(`
+        UPDATE tournament_registrations SET status = 'Pending', approved_at = NULL, checked_in = 0
+        WHERE tournament_id = ? AND status = 'Approved'
+      `).run(tournament.id);
+    }
+    // A free pass to the next round used to be saved as a 2–0 win over nobody.
+    db.exec(`
+      UPDATE tournament_matches SET status = 'Bye', score1 = NULL, score2 = NULL
+      WHERE status = 'Completed' AND (player1_registration_id IS NULL OR player2_registration_id IS NULL)
+        AND winner_registration_id IS NOT NULL
+        AND tournament_id IN (SELECT id FROM tournaments WHERE status != 'Completed')
+    `);
+    db.prepare("INSERT INTO app_meta (key, value) VALUES ('tournament_teams_v1', 'done')").run();
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch (rollbackError) { /* transaction already closed */ }
+    throw error;
+  }
 }
 
 const insertRewardSeed = db.prepare(`
@@ -1494,6 +1557,8 @@ module.exports = {
   uniqueUsername,
   defaultAvatar,
   fail,
+  computeTier,
+  teamSizeFor,
   todayISO,
   nowStamp,
   time12,
