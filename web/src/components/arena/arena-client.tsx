@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Crown, Loader2, Radio, Trophy, Users, XCircle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, Loader2, Trophy, XCircle } from "lucide-react";
 import { cn } from "cn";
 import {
   Accordion,
@@ -10,7 +10,6 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Input } from "@/components/ui/input";
-import { Countdown, stampTime } from "@/components/home/countdown";
 import { Badge, statusVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-provider";
@@ -20,13 +19,13 @@ import {
   ApiError,
   sideName,
   type CupPlayer,
+  type HallOfFameEntry,
   type TournamentDetail,
-  type TournamentMatch,
-  type TournamentPlayer,
   type TournamentsResponse,
 } from "@/lib/api";
 import { cupRules } from "@/lib/data";
-import { cupWhen, formatStampLabel12, formatTime12, inr } from "@/lib/format";
+import { formatStampLabel12 } from "@/lib/format";
+import { CupView } from "./cup-view";
 
 type DetailResult = { id: string; tournament: TournamentDetail | null };
 
@@ -47,50 +46,6 @@ function Faces({ side, size }: { side: { avatar: string; partner?: CupPlayer | n
         </span>
       ) : null}
     </span>
-  );
-}
-
-function MatchSide({ side, score, won, bye }: { side: TournamentPlayer | null; score: number | null; won: boolean; bye: boolean }) {
-  return (
-    <div className="flex min-h-9 items-center justify-between gap-3 py-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        {side ? <Faces side={side} size={20} /> : <span className="size-5 shrink-0 rounded-full border border-dashed border-hairline-strong" />}
-        <span
-          className={cn(
-            "min-w-0 text-[0.8125rem] leading-snug",
-            won ? "font-medium text-lamp-soft" : side ? "text-fg" : "text-fg-subtle",
-          )}
-        >
-          <span className="block truncate">{side ? `@${side.username}` : bye ? "No opponent" : "To be decided"}</span>
-          {side?.partner ? <span className="block truncate">@{side.partner.username}</span> : null}
-        </span>
-      </div>
-      <span className={cn("text-figure text-sm", won ? "text-lamp-soft" : "text-fg-muted")}>{bye ? "" : (score ?? "–")}</span>
-    </div>
-  );
-}
-
-function MatchCard({ match }: { match: TournamentMatch }) {
-  const live = match.status === "Live";
-  const bye = match.status === "Bye";
-  const won = (side: TournamentPlayer | null) => Boolean(side && match.winner_registration_id === side.id);
-  return (
-    <div
-      className={cn(
-        "rounded-xl border p-3",
-        live ? "border-lamp/60 bg-lamp/[0.1] shadow-[0_0_30px_-12px_rgb(var(--lamp-rgb)/0.7)]" : "border-hairline bg-raised/70",
-      )}
-    >
-      <MatchSide side={match.player1} score={match.score1} won={won(match.player1)} bye={bye} />
-      <div className="border-t border-hairline" />
-      <MatchSide side={match.player2} score={match.score2} won={won(match.player2)} bye={bye} />
-      <div className="mt-2 flex items-center justify-between text-[0.6875rem] text-fg-subtle">
-        <span className={live ? "text-lamp-soft" : undefined}>
-          {bye ? "Straight through" : match.walkover ? "Walkover" : match.status}
-        </span>
-        {match.scheduled_at && <span className="tnum">{formatTime12(match.scheduled_at.split(" ")[1])}</span>}
-      </div>
-    </div>
   );
 }
 
@@ -149,6 +104,36 @@ function PartnerForm({
   );
 }
 
+/** The champions so far, the latest first. */
+export function HallOfFame({ champions }: { champions: HallOfFameEntry[] }) {
+  return (
+    <div>
+      <h2 className="text-title text-[clamp(1.75rem,1.2rem+2vw,2.5rem)]">Hall of fame</h2>
+      {champions.length === 0 ? (
+        <p className="mt-6 max-w-sm text-[0.9375rem] text-fg-muted">No champions yet. The first winner goes up here.</p>
+      ) : (
+        <ul className="mt-6 divide-y divide-hairline">
+          {champions.map((ch) => (
+            <li key={ch.id} className="flex items-center gap-4 py-4">
+              <Faces side={ch} size={44} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[1.0625rem] text-fg">{sideName(ch)}</span>
+                <span className="block truncate text-sm text-fg-muted">{ch.title}</span>
+              </span>
+              <span className="shrink-0 text-sm text-fg-subtle">{ch.month}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** How often an open page asks for news (ms): while matches are being played,
+ *  and while a cup fills up or waits to start. A finished one has none. */
+const NEWS_LIVE = 8_000;
+const NEWS_QUIET = 30_000;
+
 export function ArenaClient() {
   const { user, openAuth, refreshMe, notify } = useAuth();
   const [data, setData] = useState<TournamentsResponse | null>(null);
@@ -196,12 +181,57 @@ export function ArenaClient() {
         if (active) setDetail({ id: selectedId, tournament: res.tournament });
       })
       .catch(() => {
-        if (active) setDetail({ id: selectedId, tournament: null });
+        // One failed refresh is no reason to take away what is on the page.
+        if (active) setDetail((was) => (was?.id === selectedId && was.tournament ? was : { id: selectedId, tournament: null }));
       });
     return () => {
       active = false;
     };
   }, [selectedId, version, user?.id]);
+
+  // News: results come in by themselves while the page is open and in view.
+  const status = detail?.id === selectedId ? detail.tournament?.status : undefined;
+  useEffect(() => {
+    if (!selectedId || !status || status === "Completed" || status === "Cancelled") return;
+    let active = true;
+    let asking = false;
+    let last = Date.now();
+    const every = status === "Live" ? NEWS_LIVE : NEWS_QUIET;
+    const ask = async () => {
+      if (asking || document.hidden) return;
+      asking = true;
+      last = Date.now();
+      try {
+        const res = await apiFetch<{ tournament: TournamentDetail }>(`/api/tournaments/${selectedId}`);
+        if (!active) return;
+        setDetail((was) => (was?.id === selectedId && JSON.stringify(was.tournament) === JSON.stringify(res.tournament) ? was : { id: selectedId, tournament: res.tournament }));
+        // The list has the cup's standing too, and a new champion.
+        if (res.tournament.status !== status) setVersion((v) => v + 1);
+      } catch {
+        // The next one may get through.
+      } finally {
+        asking = false;
+      }
+    };
+    const timer = window.setInterval(ask, every);
+    const back = () => {
+      if (!document.hidden && Date.now() - last > 3000) void ask();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [selectedId, status]);
+
+  // The chosen cup's tab is never left off the edge of the row.
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = tabs.current;
+    const tab = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (row && tab) row.scrollTo({ left: tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2, behavior: "smooth" });
+  }, [selectedId, data]);
 
   // Keep the last detail on screen while a refresh is in flight.
   const cup = detail && detail.id === selectedId ? detail.tournament : null;
@@ -251,28 +281,170 @@ export function ArenaClient() {
   // The server decides for a member; anyone else is asked to sign in first.
   const canJoin = Boolean(cup?.registration_open) && (!user || Boolean(you?.can_register));
   const joinLabel = full ? "Join the waitlist" : teams ? "Enter as a team" : "Claim a seat";
-  const start = cup?.countdown && ["Open", "Closed"].includes(cup.status) ? stampTime(cup.starts_at) : null;
   const rules = cup ? cupRules(cup) : [];
 
-  const rounds = cup?.bracket.rounds ?? [];
-  const hallOfFame = data?.hall_of_fame ?? [];
+  const teamForm = canJoin && Boolean(user) && teams;
+  const action = cup ? (
+    <>
+      {canJoin && !teamForm ? (
+        <Button size="lg" disabled={busyAction} onClick={() => enter()}>
+          {busyAction ? <Loader2 className="animate-spin" /> : <Trophy />}
+          {joinLabel}
+        </Button>
+      ) : null}
+      {you?.can_check_in ? (
+        <Button size="lg" disabled={busyAction} onClick={() => void act("check-in", undefined, "Checked in. Good luck.")}>
+          {busyAction ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
+          Check in
+        </Button>
+      ) : null}
+      {you?.can_withdraw ? (
+        <Button
+          size="lg"
+          variant="secondary"
+          disabled={busyAction}
+          onClick={() => void act("withdraw", undefined, you.role === "partner" ? "You've left the team." : "You've withdrawn from the cup.")}
+        >
+          <XCircle />
+          {you.role === "partner" ? "Leave the team" : teams && you.partner?.status === "Accepted" ? "Withdraw the team" : "Withdraw"}
+        </Button>
+      ) : null}
+    </>
+  ) : null;
+
+  /** The member's own entry, or what stands between them and one. */
+  const panel =
+    cup && user && (entered || you?.invitations.length) ? (
+      <div className="panel w-full max-w-xl rounded-[1.75rem] p-6">
+        <h2 className="text-subhead">Your entry</h2>
+        {you?.invitations.map((invitation) => (
+          <div key={invitation.registration_id} className="mt-4 rounded-xl border border-lamp/30 bg-lamp/[0.06] p-4">
+            <p className="flex items-center gap-2.5 text-sm text-fg">
+              <UserAvatar avatar={invitation.avatar} alt="" size={28} />
+              @{invitation.username} wants you as their partner.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <Button
+                size="sm"
+                disabled={busyAction}
+                onClick={() => void act(`invitations/${invitation.registration_id}`, { answer: "accept" }, `You're on a team with @${invitation.username}.`)}
+              >
+                Join the team
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyAction}
+                onClick={() => void act(`invitations/${invitation.registration_id}`, { answer: "decline" }, "Invitation declined.")}
+              >
+                Decline
+              </Button>
+            </div>
+          </div>
+        ))}
+        {entered && user ? (
+          <div className="mt-4 flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Faces
+                  side={{ avatar: user.avatar ?? "", partner: you?.partner?.status === "Accepted" ? you.partner.player : null }}
+                  size={32}
+                />
+                <span className="min-w-0 text-sm font-medium text-fg">
+                  <span className="block truncate">@{user.username}</span>
+                  {you?.partner?.status === "Accepted" && you.partner.player ? (
+                    <span className="block truncate">@{you.partner.player.username}</span>
+                  ) : null}
+                </span>
+              </span>
+              <Badge variant={statusVariant(entered.status)}>{entered.status === "NoShow" ? "Absent" : cup.status === "Completed" ? "Played" : entered.status}</Badge>
+            </div>
+            {you?.can_choose_partner ? (
+              <>
+                <p className="text-sm text-fg-muted">
+                  {you.partner?.status === "Invited" && you.partner.player
+                    ? `Waiting for @${you.partner.player.username} to accept. You can ask someone else instead.`
+                    : you.partner?.status === "Looking"
+                      ? "We'll pair you with the next player who enters on their own. Found someone? Name them here."
+                      : "Your team needs a second player before the desk can confirm it."}
+                </p>
+                <PartnerForm
+                  key={you.partner?.status}
+                  busy={busyAction}
+                  submitLabel="Invite"
+                  pairLabel={you.partner?.status === "Looking" ? undefined : "Pair me with someone instead"}
+                  onChoose={choosePartner}
+                />
+              </>
+            ) : (
+              <p className="text-sm text-fg-muted">
+                {entered.status === "Waitlist"
+                  ? you?.waitlist_position
+                    ? `Number ${you.waitlist_position} on the waitlist.`
+                    : "On standby. The desk may call you up if someone is absent."
+                  : entered.status === "Pending"
+                    ? `The desk will confirm your ${teams ? "team" : "seat"}.`
+                    : entered.status === "Rejected"
+                      ? "The desk couldn't take this entry. Message us if that's a surprise."
+                      : entered.status === "NoShow"
+                        ? "You were marked absent for this cup."
+                        : cup.status === "Completed"
+                          ? "This cup is over."
+                          : [
+                            entered.seed ? `Seed ${entered.seed}` : null,
+                            entered.team_checked_in
+                              ? "Checked in"
+                              : entered.checked_in
+                                ? "You're checked in. Your partner isn't yet"
+                                : you?.check_in_note || (you?.can_check_in ? "Check in when you arrive" : null),
+                          ]
+                            .filter(Boolean)
+                            .map((line) => String(line).replace(/\.$/, ""))
+                            .join(". ") || "You're in"}
+              </p>
+            )}
+            {you?.journey?.champion ? (
+              <p className="inline-flex items-center gap-2 text-sm text-lamp-soft">
+                <Trophy className="size-4" /> {teams ? "Champions" : "Champion"}
+              </p>
+            ) : you?.journey?.ended && you.journey.reached ? (
+              <p className="text-sm text-fg-muted">Out in the {you.journey.reached.toLowerCase()}.</p>
+            ) : null}
+            {you?.next_match && (
+              <div className="rounded-xl border border-lamp/25 bg-lamp/[0.06] p-3.5">
+                <p className="text-xs text-lamp-soft">
+                  {you.next_match.status === "Live" ? "On now" : "Next match"}: {you.next_match.round_label}
+                </p>
+                <p className="mt-1 text-sm text-fg">
+                  {sideName(you.next_match.player1)} <span className="text-fg-subtle">vs</span> {sideName(you.next_match.player2)}
+                </p>
+                {you.next_match.scheduled_at && (
+                  <p className="mt-1 text-xs text-fg-subtle tnum">{formatStampLabel12(you.next_match.scheduled_at)}</p>
+                )}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    ) : teamForm ? (
+      <PartnerForm busy={busyAction} submitLabel={joinLabel} pairLabel="No partner? Enter alone and we'll pair you up" onChoose={enter} />
+    ) : cup && !user && cup.status !== "Completed" ? (
+      <p className="text-sm text-fg-muted">
+        Already in this cup?{" "}
+        <button type="button" onClick={() => openAuth("login")} className="link-line text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          Sign in
+        </button>{" "}
+        to check in from your phone.
+      </p>
+    ) : null;
 
   return (
     <>
-      <section className="relative isolate overflow-hidden pt-[calc(var(--header-h)+3rem)] pb-16 md:pt-[calc(var(--header-h)+5rem)]">
-        <div aria-hidden="true" className="night-glow absolute inset-0 -z-10" />
-        <div className="shell">
-          <p className="inline-flex items-center gap-2 text-sm text-fg-muted">
-            <Trophy aria-hidden="true" className="size-4 text-lamp-soft" />
-            Arena
-          </p>
-
-          {data && data.tournaments.length > 1 && (
-            <div
-              role="tablist"
-              aria-label="Cups"
-              className="no-scrollbar mt-6 flex gap-1.5 overflow-x-auto"
-            >
+      <section className="relative isolate overflow-x-clip pt-[calc(var(--header-h)+1.25rem)] lg:pt-[calc(var(--header-h)+1.75rem)]">
+        <div aria-hidden="true" className="night-glow absolute inset-x-0 top-0 -z-10 h-[60rem]" />
+        {data && data.tournaments.length > 1 ? (
+          <div className="wrap relative z-20">
+            <div ref={tabs} role="tablist" aria-label="Cups" className="no-scrollbar -mx-5 mb-6 flex gap-1.5 overflow-x-auto px-5 lg:mx-0 lg:justify-center lg:px-0">
               {data.tournaments.map((item) => {
                 const active = item.id === selectedId;
                 return (
@@ -283,10 +455,8 @@ export function ArenaClient() {
                     aria-selected={active}
                     onClick={() => setSelectedId(item.id)}
                     className={cn(
-                      "h-10 shrink-0 rounded-full border px-4 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                      active
-                        ? "border-transparent bg-fg text-canvas"
-                        : "border-hairline-strong text-fg-muted hover:border-white/25 hover:text-fg",
+                      "press h-10 shrink-0 rounded-full border px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                      active ? "border-transparent bg-fg text-canvas" : "border-hairline-strong text-fg-muted hover:border-white/25 hover:text-fg",
                     )}
                   >
                     {item.title}
@@ -294,399 +464,52 @@ export function ArenaClient() {
                 );
               })}
             </div>
-          )}
+          </div>
+        ) : null}
 
-          {!listLoaded || (detailLoading && !cup) ? (
-            <div role="status" className="mt-16 flex items-center gap-3 text-sm text-fg-muted">
-              <Loader2 className="size-4 animate-spin text-lamp-soft" />
-              Loading the cup…
-            </div>
-          ) : !cup ? (
-            <div className="mt-12 max-w-lg">
-              <h1 className="text-title">
-                {data && data.tournaments.length === 0 ? "No cups right now." : "The Arena is offline."}
-              </h1>
-              <p className="text-lead mt-4">
-                {data && data.tournaments.length === 0
-                  ? "The next cup is announced here and on Instagram."
-                  : "We can't reach the tournament desk right now. Try again in a moment."}
-              </p>
-            </div>
-          ) : (
-            <div className="mt-10 grid gap-10 lg:grid-cols-[1.3fr_1fr] lg:items-end">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={statusVariant(cup.status_label)}>{cup.status_label}</Badge>
-                  <Badge>{cup.game}</Badge>
-                  <Badge>{teams ? "2v2" : "1v1"}</Badge>
-                </div>
-                <h1 className="text-display mt-6 max-w-[13ch] text-[clamp(2.5rem,1.3rem+4.6vw,5.25rem)]">
-                  {cup.title}
-                </h1>
-                <p className="text-lead mt-5 max-w-lg">
-                  {teams ? "Two against two" : "One against one"}, single elimination.
-                  {cup.starts_at && !["Live", "Completed"].includes(cup.status) ? " Check-in closes 15 minutes before the start." : ""}
-                </p>
-
-                {start !== null ? (
-                  <Countdown
-                    to={start}
-                    label="Starts in"
-                    after={<p className="text-[1.0625rem] text-fg">Starting any minute.</p>}
-                    className="mt-8"
-                    digitsClassName="text-[2.25rem] text-fg sm:text-[2.75rem]"
-                  />
-                ) : null}
-
-                <dl className="mt-8 grid max-w-xl grid-cols-2 gap-px overflow-hidden rounded-2xl border border-hairline bg-hairline sm:grid-cols-4">
-                  {[
-                    { k: cupWhen(cup).label, v: cupWhen(cup).value },
-                    { k: "Entry", v: cup.entry_fee > 0 ? `${inr(cup.entry_fee)}${teams ? " each" : ""}` : "Free" },
-                    { k: teams ? "Teams" : "Seats", v: `${seated} / ${capacity}` },
-                    { k: "Prize", v: cup.prize },
-                  ].map((stat) => (
-                    <div key={stat.k} className="flex flex-col gap-1 bg-canvas/80 p-4">
-                      <dt className="text-xs text-fg-subtle">{stat.k}</dt>
-                      <dd className="text-sm text-fg tnum">{stat.v}</dd>
-                    </div>
-                  ))}
-                </dl>
-
-                <div className="mt-8 flex flex-col items-start gap-3">
-                  {canJoin && user && teams ? (
-                    <PartnerForm
-                      busy={busyAction}
-                      submitLabel={joinLabel}
-                      pairLabel="No partner? Enter alone and we'll pair you up"
-                      onChoose={enter}
-                    />
-                  ) : canJoin ? (
-                    <Button size="lg" disabled={busyAction} onClick={() => enter()}>
-                      {busyAction ? <Loader2 className="animate-spin" /> : <Trophy />}
-                      {joinLabel}
-                    </Button>
-                  ) : null}
-                  {you?.can_check_in || you?.can_withdraw ? (
-                    <div className="flex flex-wrap gap-2">
-                      {you.can_check_in && (
-                        <Button size="lg" disabled={busyAction} onClick={() => void act("check-in", undefined, "Checked in. Good luck.")}>
-                          {busyAction ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
-                          Check in
-                        </Button>
-                      )}
-                      {you.can_withdraw && (
-                        <Button
-                          size="lg"
-                          variant="secondary"
-                          disabled={busyAction}
-                          onClick={() =>
-                            void act("withdraw", undefined, you.role === "partner" ? "You've left the team." : "You've withdrawn from the cup.")
-                          }
-                        >
-                          <XCircle />
-                          {you.role === "partner" ? "Leave the team" : teams && you.partner?.status === "Accepted" ? "Withdraw the team" : "Withdraw"}
-                        </Button>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              {/* Your entry */}
-              <div className="panel rounded-[1.75rem] p-6">
-                <h2 className="text-subhead">Your entry</h2>
-                {you?.invitations.map((invitation) => (
-                  <div key={invitation.registration_id} className="mt-4 rounded-xl border border-lamp/30 bg-lamp/[0.06] p-4">
-                    <p className="flex items-center gap-2.5 text-sm text-fg">
-                      <UserAvatar avatar={invitation.avatar} alt="" size={28} />
-                      @{invitation.username} wants you as their partner.
-                    </p>
-                    <div className="mt-3 flex gap-2">
-                      <Button
-                        size="sm"
-                        disabled={busyAction}
-                        onClick={() => void act(`invitations/${invitation.registration_id}`, { answer: "accept" }, `You're on a team with @${invitation.username}.`)}
-                      >
-                        Join the team
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyAction}
-                        onClick={() => void act(`invitations/${invitation.registration_id}`, { answer: "decline" }, "Invitation declined.")}
-                      >
-                        Decline
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-                {!user ? (
-                  <div className="mt-4 flex flex-col items-start gap-4">
-                    <p className="text-sm leading-relaxed text-fg-muted">
-                      Sign in to enter, see your seed and check in from your phone.
-                    </p>
-                    <Button size="sm" onClick={() => openAuth("login")}>
-                      Sign in
-                    </Button>
-                  </div>
-                ) : entered ? (
-                  <div className="mt-4 flex flex-col gap-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Faces
-                          side={{ avatar: user.avatar ?? "", partner: you?.partner?.status === "Accepted" ? you.partner.player : null }}
-                          size={32}
-                        />
-                        <span className="min-w-0 text-sm font-medium text-fg">
-                          <span className="block truncate">@{user.username}</span>
-                          {you?.partner?.status === "Accepted" && you.partner.player ? (
-                            <span className="block truncate">@{you.partner.player.username}</span>
-                          ) : null}
-                        </span>
-                      </span>
-                      <Badge variant={statusVariant(entered.status)}>{entered.status === "NoShow" ? "Absent" : cup.status === "Completed" ? "Played" : entered.status}</Badge>
-                    </div>
-                    {you?.can_choose_partner ? (
-                      <>
-                        <p className="text-sm text-fg-muted">
-                          {you.partner?.status === "Invited" && you.partner.player
-                            ? `Waiting for @${you.partner.player.username} to accept. You can ask someone else instead.`
-                            : you.partner?.status === "Looking"
-                              ? "We'll pair you with the next player who enters on their own. Found someone? Name them here."
-                              : "Your team needs a second player before the desk can confirm it."}
-                        </p>
-                        <PartnerForm
-                          key={you.partner?.status}
-                          busy={busyAction}
-                          submitLabel="Invite"
-                          pairLabel={you.partner?.status === "Looking" ? undefined : "Pair me with someone instead"}
-                          onChoose={choosePartner}
-                        />
-                      </>
-                    ) : (
-                      <p className="text-sm text-fg-muted">
-                        {entered.status === "Waitlist"
-                          ? you?.waitlist_position
-                            ? `Number ${you.waitlist_position} on the waitlist.`
-                            : "On standby. The desk may call you up if someone is absent."
-                          : entered.status === "Pending"
-                            ? `The desk will confirm your ${teams ? "team" : "seat"}.`
-                            : entered.status === "Rejected"
-                              ? "The desk couldn't take this entry. Message us if that's a surprise."
-                              : entered.status === "NoShow"
-                                ? "You were marked absent for this cup."
-                                : cup.status === "Completed"
-                                  ? "This cup is over."
-                                  : [
-                                    entered.seed ? `Seed ${entered.seed}` : null,
-                                    entered.team_checked_in
-                                      ? "Checked in"
-                                      : entered.checked_in
-                                        ? "You're checked in. Your partner isn't yet"
-                                        : you?.check_in_note || (you?.can_check_in ? "Check in when you arrive" : null),
-                                  ]
-                                    .filter(Boolean)
-                                    .map((line) => String(line).replace(/\.$/, ""))
-                                    .join(". ") || "You're in"}
-                      </p>
-                    )}
-                    {you?.journey?.champion ? (
-                      <p className="inline-flex items-center gap-2 text-sm text-lamp-soft">
-                        <Crown className="size-4" /> {teams ? "Champions" : "Champion"}
-                      </p>
-                    ) : you?.journey?.ended && you.journey.reached ? (
-                      <p className="text-sm text-fg-muted">Out in the {you.journey.reached.toLowerCase()}.</p>
-                    ) : null}
-                    {you?.next_match && (
-                      <div className="rounded-xl border border-lamp/25 bg-lamp/[0.06] p-3.5">
-                        <p className="text-xs text-lamp-soft">
-                          {you.next_match.status === "Live" ? "On now" : "Next match"}: {you.next_match.round_label}
-                        </p>
-                        <p className="mt-1 text-sm text-fg">
-                          {sideName(you.next_match.player1)} <span className="text-fg-subtle">vs</span> {sideName(you.next_match.player2)}
-                        </p>
-                        {you.next_match.scheduled_at && (
-                          <p className="mt-1 text-xs text-fg-subtle tnum">{formatStampLabel12(you.next_match.scheduled_at)}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <p className="mt-4 text-sm leading-relaxed text-fg-muted">
-                    {cup.registration_open
-                      ? `Signed in as @${user.username}. You haven't entered this cup.`
-                      : "Registration is closed for this cup."}
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        {!listLoaded || (detailLoading && !cup) ? (
+          <div role="status" className="shell flex min-h-[60svh] items-center gap-3 text-sm text-fg-muted">
+            <Loader2 className="size-4 animate-spin text-lamp-soft" />
+            Loading the cup…
+          </div>
+        ) : !cup ? (
+          <div className="shell min-h-[50svh] pt-16 pb-20">
+            <h1 className="text-title">{data && data.tournaments.length === 0 ? "No cups right now." : "The Arena is offline."}</h1>
+            <p className="text-lead mt-4 max-w-lg">
+              {data && data.tournaments.length === 0
+                ? "The next cup is announced here and on Instagram."
+                : "We can't reach the tournament desk right now. Try again in a moment."}
+            </p>
+          </div>
+        ) : (
+          <CupView
+            cup={cup}
+            action={action}
+            panel={panel}
+            aside={<HallOfFame champions={data?.hall_of_fame ?? []} />}
+            onSeat={canJoin && !teamForm && !busyAction ? () => enter() : undefined}
+          />
+        )}
       </section>
 
-      {cup && (
-        <>
-          {(cup.now_playing || cup.up_next) && (
-            <section className="border-t border-hairline py-10">
-              <div className="shell grid gap-3 sm:grid-cols-2">
-                {cup.now_playing && (
-                  <div className="panel rounded-[1.75rem] p-5">
-                    <p className="inline-flex items-center gap-2 text-xs text-lamp-soft">
-                      <Radio className="size-3.5" /> Live now: {cup.now_playing.round_label}
-                    </p>
-                    <p className="mt-2 text-lg font-medium text-fg">
-                      {sideName(cup.now_playing.player1)} <span className="text-fg-subtle">vs</span> {sideName(cup.now_playing.player2)}
-                    </p>
-                  </div>
-                )}
-                {cup.up_next && (
-                  <div className="panel rounded-[1.75rem] p-5">
-                    <p className="text-xs text-fg-subtle">Up next: {cup.up_next.round_label}</p>
-                    <p className="mt-2 text-lg font-medium text-fg">
-                      {sideName(cup.up_next.player1)} <span className="text-fg-subtle">vs</span> {sideName(cup.up_next.player2)}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          <section className="border-t border-hairline py-20 md:py-24">
-            <div className="shell">
-              <div className="flex flex-wrap items-end justify-between gap-4">
-                <h2 className="text-title text-[clamp(1.75rem,1.2rem+2vw,2.5rem)]">Bracket</h2>
-                {cup.progress.total > 0 && (
-                  <p className="text-sm text-fg-muted tnum">
-                    {cup.progress.completed} of {cup.progress.total} matches played
-                  </p>
-                )}
-              </div>
-              {rounds.length === 0 ? (
-                <p className="mt-8 rounded-2xl border border-dashed border-hairline-strong px-5 py-10 text-center text-sm text-fg-muted">
-                  The bracket is drawn once the desk locks the seats.
-                </p>
-              ) : (
-                <div className="no-scrollbar mt-8 -mx-5 overflow-x-auto px-5 md:-mx-8 md:px-8">
-                  <div className="flex min-w-max gap-4">
-                    {rounds.map((round) => (
-                      <div key={round.round_no} className="flex w-64 flex-col gap-3">
-                        <div className="flex items-center justify-between">
-                          <h3 className={cn("text-sm font-medium", round.state === "current" ? "text-lamp-soft" : "text-fg")}>
-                            {round.label}
-                          </h3>
-                          {round.total > 0 ? (
-                            <span className="text-xs text-fg-subtle tnum">
-                              {round.completed}/{round.total}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="flex flex-1 flex-col justify-around gap-3">
-                          {round.matches.map((m) => (
-                            <MatchCard key={m.id} match={m} />
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+      {cup ? (
+        <section className="border-t border-hairline py-16 md:py-24">
+          <div className="wrap grid gap-10 lg:grid-cols-[1fr_1.4fr]">
+            <div>
+              <h2 className="text-title text-[clamp(1.75rem,1.2rem+2vw,2.5rem)]">Rules</h2>
+              <p className="text-lead mt-4 max-w-sm">The short version. Ask the desk if anything is unclear.</p>
             </div>
-          </section>
-
-          <section className="border-t border-hairline py-20 md:py-24">
-            <div className="shell grid gap-4 lg:grid-cols-2 lg:items-start">
-              <div className="panel rounded-[1.75rem] p-5 sm:p-6">
-                <div className="mb-5 flex items-center justify-between gap-3">
-                  <h2 className="inline-flex items-center gap-2 text-subhead text-lg">
-                    <Users aria-hidden="true" className="size-4 text-lamp-soft" />
-                    {teams ? "Teams" : "Players"}
-                  </h2>
-                  <span className="text-xs text-fg-muted tnum">
-                    {cup.players.length} / {cup.capacity}
-                  </span>
-                </div>
-                {cup.players.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-hairline-strong px-4 py-8 text-center text-sm text-fg-muted">
-                    No confirmed {teams ? "teams" : "players"} yet.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-hairline">
-                    {cup.players.map((reg) => (
-                      <li key={reg.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <Faces side={reg} size={32} />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm text-fg">{sideName(reg)}</p>
-                            <p className="text-xs text-fg-subtle">
-                              {reg.seed ? `Seed ${reg.seed}` : "Unseeded"}
-                            </p>
-                          </div>
-                        </div>
-                        {reg.status === "NoShow" ? (
-                          <Badge>Absent</Badge>
-                        ) : reg.checked_in ? (
-                          <Badge variant="success">Checked in</Badge>
-                        ) : (
-                          <Badge>{reg.status}</Badge>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {cup.waitlist.length > 0 && (
-                  <p className="mt-5 border-t border-hairline pt-4 text-xs text-fg-muted">
-                    Waitlist: {cup.waitlist.map((w) => `${w.position}. ${sideName(w)}`).join(", ")}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-4">
-                <div className="panel rounded-[1.75rem] p-5 sm:p-6">
-                  <h2 className="mb-5 inline-flex items-center gap-2 text-subhead text-lg">
-                    <Crown aria-hidden="true" className="size-4 text-lamp-soft" />
-                    Hall of fame
-                  </h2>
-                  {hallOfFame.length === 0 ? (
-                    <p className="rounded-xl border border-dashed border-hairline-strong px-4 py-8 text-center text-sm text-fg-muted">
-                      No champions yet. The first winner goes up here.
-                    </p>
-                  ) : (
-                    <ul className="flex flex-col gap-2">
-                      {hallOfFame.map((ch) => (
-                        <li key={ch.id} className="flex items-center gap-3 rounded-xl border border-hairline bg-raised/60 p-3">
-                          <Faces side={ch} size={36} />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-fg">{sideName(ch)}</p>
-                            <p className="truncate text-xs text-fg-subtle">{ch.title}</p>
-                          </div>
-                          <span className="shrink-0 text-xs text-fg-muted">{ch.month}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="border-t border-hairline py-20 md:py-24">
-            <div className="shell grid gap-10 lg:grid-cols-[1fr_1.4fr]">
-              <div>
-                <h2 className="text-title text-[clamp(1.75rem,1.2rem+2vw,2.5rem)]">Rules</h2>
-                <p className="text-lead mt-4 max-w-sm">The short version. Ask the desk if anything is unclear.</p>
-              </div>
-              <Accordion>
-                {rules.map((rule, i) => (
-                  <AccordionItem key={rule.q} value={`rule-${i}`}>
-                    <AccordionTrigger>{rule.q}</AccordionTrigger>
-                    <AccordionContent>{rule.a}</AccordionContent>
-                  </AccordionItem>
-                ))}
-              </Accordion>
-            </div>
-          </section>
-        </>
-      )}
+            <Accordion>
+              {rules.map((rule, i) => (
+                <AccordionItem key={rule.q} value={`rule-${i}`}>
+                  <AccordionTrigger>{rule.q}</AccordionTrigger>
+                  <AccordionContent>{rule.a}</AccordionContent>
+                </AccordionItem>
+              ))}
+            </Accordion>
+          </div>
+        </section>
+      ) : null}
     </>
   );
 }

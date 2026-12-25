@@ -187,7 +187,7 @@ function Empty({ children }: { children: React.ReactNode }) {
 
 /* ------------------------------------------------------------------ desk */
 
-export function StaffDeskClient() {
+export function StaffDeskClient({ onPractice }: { onPractice: () => void }) {
   const { user, logout, notify, refreshMe } = useAuth();
   const [date, setDate] = useState(() => isoDateOffset(0));
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -1036,6 +1036,7 @@ export function StaffDeskClient() {
             <CupsPanel
               data={trnData}
               loading={loading}
+              onPractice={onPractice}
               desk={{
                 busyKey,
                 confirm: setConfirming,

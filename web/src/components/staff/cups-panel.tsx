@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { CalendarClock, ChevronDown, Loader2, Plus, Trophy } from "lucide-react";
+import { CalendarClock, ChevronDown, Loader2, Play, Plus, Trophy } from "lucide-react";
 import { cn } from "cn";
 import { Badge, statusVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -89,7 +89,7 @@ type Desk = {
 };
 
 /** The games a cup is played on. The game decides the format, as it does on the server. */
-const CUP_GAMES = [
+export const CUP_GAMES = [
   { game: "Mortal Kombat 1", format: "1v1" },
   { game: "WWE 2K26", format: "2v2" },
   { game: "EA FC 26", format: "2v2" },
@@ -701,7 +701,17 @@ function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registr
  * The desk's cups: switch one on, with a start date the site counts down to
  * or with none, take its entries, draw the bracket and enter the results.
  */
-export function CupsPanel({ data, loading, desk }: { data: AdminTournamentsSnapshot | null; loading: boolean; desk: Desk }) {
+export function CupsPanel({
+  data,
+  loading,
+  desk,
+  onPractice,
+}: {
+  data: AdminTournamentsSnapshot | null;
+  loading: boolean;
+  desk: Desk;
+  onPractice: () => void;
+}) {
   const [adding, setAdding] = useState(false);
   const cups = data?.tournaments ?? [];
 
@@ -712,12 +722,18 @@ export function CupsPanel({ data, loading, desk }: { data: AdminTournamentsSnaps
           <CalendarClock aria-hidden="true" className="size-4 shrink-0 text-violet-soft" />
           Switch a cup on to show it on the site. A start date adds the countdown.
         </p>
-        {!adding ? (
-          <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
-            <Plus />
-            New cup
+        <span className="flex flex-wrap gap-2">
+          <Button size="sm" variant="ghost" onClick={onPractice}>
+            <Play />
+            Practice cup
           </Button>
-        ) : null}
+          {!adding ? (
+            <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+              <Plus />
+              New cup
+            </Button>
+          ) : null}
+        </span>
       </div>
       {adding ? <NewCup desk={desk} onDone={() => setAdding(false)} /> : null}
       {cups.length === 0 ? (

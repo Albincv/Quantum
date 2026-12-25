@@ -1927,6 +1927,85 @@
     color: transparent;
   }
 
+  /* A champion's name: as large as its longest line (--n letters) lets it be. */
+  .cup-names {
+    font-family: var(--font-heading);
+    font-size: min(var(--most), calc((100vw - 2.5rem) / (var(--n) * 0.63)));
+    line-height: 0.94;
+    font-weight: 300;
+    letter-spacing: -0.045em;
+    font-stretch: 125%;
+
+    @media (min-width: 1024px) {
+      font-size: clamp(2.25rem, calc(40vw / (var(--all) * 0.63)), 4.75rem);
+    }
+  }
+
+  /* The light a cup throws round itself, fading out well before its edge. */
+  .cup-halo {
+    background: radial-gradient(
+      closest-side,
+      rgb(var(--lamp-rgb) / 0.55),
+      rgb(var(--lamp-rgb) / 0.3) 16%,
+      rgb(var(--lamp-rgb) / 0.13) 36%,
+      rgb(var(--lamp-rgb) / 0.045) 60%,
+      rgb(var(--lamp-rgb) / 0.01) 82%,
+      transparent
+    );
+  }
+
+  /* The cup's own scrubber: the line under it is drawn by the page. */
+  .cup-scrub {
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+    outline: none;
+  }
+
+  .cup-scrub::-webkit-slider-runnable-track {
+    height: 2.75rem;
+    background: transparent;
+  }
+
+  .cup-scrub::-moz-range-track {
+    height: 2.75rem;
+    background: transparent;
+  }
+
+  .cup-scrub::-webkit-slider-thumb {
+    appearance: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin-top: 0.8125rem;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-lamp);
+    box-shadow:
+      0 0 0 4px rgb(6 8 15 / 0.9),
+      0 0 18px 2px rgb(var(--lamp-rgb) / 0.55);
+  }
+
+  .cup-scrub::-moz-range-thumb {
+    width: 1.125rem;
+    height: 1.125rem;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-lamp);
+    box-shadow:
+      0 0 0 4px rgb(6 8 15 / 0.9),
+      0 0 18px 2px rgb(var(--lamp-rgb) / 0.55);
+  }
+
+  .cup-scrub:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 5px;
+  }
+
+  .cup-scrub:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 5px;
+  }
+
   /* The 404's clock, and the night behind it. */
   .clock-face {
     display: block;
