@@ -11,6 +11,12 @@ const LINKS = [
   { href: "/player", label: "Your account" },
 ];
 
+/** The small print, on the last line of every page. */
+const PAPERS = [
+  { href: "/rules", label: "House rules" },
+  { href: "/privacy", label: "Privacy" },
+];
+
 const CONTACT = [
   { href: LOUNGE.phoneHref, label: LOUNGE.phone, external: false },
   { href: LOUNGE.whatsapp, label: "WhatsApp", external: true },
@@ -88,9 +94,16 @@ export function SiteFooter() {
         <p aria-hidden="true" className="footer-name select-none">
           Quantum Galaxy
         </p>
-        <div className="flex flex-col items-start gap-1 border-t border-hairline py-5 text-[0.8125rem] text-fg-subtle sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-1 border-t border-hairline py-5 text-[0.8125rem] text-fg-subtle sm:flex-row sm:items-center sm:justify-between">
           <p>© {new Date().getFullYear()} Quantum Galaxy, Changanassery</p>
-          <BackToTop className="-my-2" />
+          <div className="-my-2 flex items-center gap-x-6">
+            {PAPERS.map((link) => (
+              <SmoothLink key={link.href} href={link.href} className="inline-flex min-h-11 items-center transition-colors duration-300 hover:text-fg">
+                {link.label}
+              </SmoothLink>
+            ))}
+            <BackToTop className="max-sm:ml-auto" />
+          </div>
         </div>
       </div>
     </footer>

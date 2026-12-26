@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { AtSign, ChevronDown, Loader2, MessageCircle } from "lucide-react";
 import {
@@ -354,6 +355,18 @@ export function AuthDialog() {
               >
                 {busy ? <Loader2 className="animate-spin" /> : "Create account"}
               </Button>
+              {/* In a new tab, so what is typed here stays. */}
+              <p className="-mt-1 text-center text-[0.8125rem] leading-relaxed text-fg-muted">
+                See{" "}
+                <Link href="/privacy" target="_blank" className="link-line text-fg">
+                  what we keep and why
+                </Link>
+                , and the{" "}
+                <Link href="/rules" target="_blank" className="link-line text-fg">
+                  house rules
+                </Link>
+                .
+              </p>
             </form>
           </TabsContent>
         </Tabs>
