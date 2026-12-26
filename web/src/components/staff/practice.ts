@@ -84,11 +84,8 @@ export function practiceCup(setup: PracticeSetup, step: PracticeStep): Tournamen
   const levels = Math.log2(size);
   const seeds = order(size);
 
-  // Scores for every match there could be, so that each step keeps the last one's.
-  const scores = Array.from({ length: 7 }, () => {
-    const loser = Math.floor(r() * 3);
-    return { first: r() < 0.5, winner: loser + 1 + Math.floor(r() * 2), loser };
-  });
+  // Who wins every match there could be, so that each step keeps the last one's.
+  const firstWins = Array.from({ length: 7 }, () => r() < 0.5);
 
   const rounds: TournamentMatch[][] = [];
   let slot = 0;
@@ -103,7 +100,7 @@ export function practiceCup(setup: PracticeSetup, step: PracticeStep): Tournamen
           const bye = round === 1 && (!one || !two);
           const at = bye ? -1 : slot++;
           const played = !bye && at < step.done;
-          const s = scores[Math.max(0, at)];
+          const first = firstWins[Math.max(0, at)];
           return {
             id: `${id}-m${round}-${i}`,
             round_no: round,
@@ -113,9 +110,9 @@ export function practiceCup(setup: PracticeSetup, step: PracticeStep): Tournamen
             scheduled_at: bye ? null : `${day} ${minutesToClock(START + at * SLOT)}`,
             station: "PS5-01",
             walkover: false,
-            score1: played ? (s.first ? s.winner : s.loser) : null,
-            score2: played ? (s.first ? s.loser : s.winner) : null,
-            winner_registration_id: bye ? ((one ?? two)?.id ?? null) : played ? ((s.first ? one : two)?.id ?? null) : null,
+            score1: null,
+            score2: null,
+            winner_registration_id: bye ? ((one ?? two)?.id ?? null) : played ? ((first ? one : two)?.id ?? null) : null,
             player1: one,
             player2: two,
           };

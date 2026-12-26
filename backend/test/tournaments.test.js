@@ -432,12 +432,36 @@ describe('the bracket', () => {
     await draw(cup.id);
     const match = await ready(cup);
     await refuses(async () => await cups.recordResult(cup.id, match.id, { score1: 1, score2: 1 }), 400, /level/);
-    for (const scores of [{}, { score1: '', score2: 2 }, { score1: -1, score2: 2 }, { score1: 1.5, score2: 2 }]) {
+    await refuses(async () => await cups.recordResult(cup.id, match.id, {}), 400, /who won/);
+    for (const scores of [{ score1: '', score2: 2 }, { score1: -1, score2: 2 }, { score1: 1.5, score2: 2 }]) {
       await refuses(async () => await cups.recordResult(cup.id, match.id, scores), 400, /between 0 and 99/);
     }
     await cups.recordResult(cup.id, match.id, { score1: 0, score2: 3 });
     assert.equal((await view(cup)).status, 'Completed');
     await refuses(async () => await cups.recordResult(cup.id, match.id, { score1: 3, score2: 0 }), 409, /already finished/);
+  });
+
+  test('who won is enough: a match needs no score', async () => {
+    const cup = await cupFor('Mortal Kombat 1');
+    await fill(cup, 4);
+    await draw(cup.id);
+    const first = await ready(cup);
+    await refuses(async () => await cups.recordResult(cup.id, first.id, { winner_registration_id: 'someone' }), 400, /one of the two sides/);
+    await refuses(async () => await cups.recordResult(cup.id, first.id, { score1: 3, score2: 1, winner_registration_id: first.player2_registration_id }), 400, /higher score/);
+    await cups.recordResult(cup.id, first.id, { winner_registration_id: first.player2_registration_id });
+    const kept = (await view(cup)).bracket.rounds[0].matches[0];
+    assert.deepEqual([kept.status, kept.walkover, kept.score1, kept.score2, kept.winner_registration_id],
+      ['Completed', false, null, null, first.player2_registration_id]);
+    // Taken back and given again, the other way round.
+    await cups.undoResult(cup.id, first.id);
+    await cups.recordResult(cup.id, first.id, { winner_registration_id: first.player1_registration_id });
+    for (let i = 0; i < 2; i += 1) {
+      const next = await ready(cup);
+      await cups.recordResult(cup.id, next.id, { winner_registration_id: next.player1_registration_id });
+    }
+    const done = await view(cup);
+    assert.equal(done.status, 'Completed');
+    assert.equal(done.champion.username, done.bracket.rounds[1].matches[0].player1.username);
   });
 
   test('a wrong result can be taken back until the winner plays on', async () => {

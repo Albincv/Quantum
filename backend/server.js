@@ -488,7 +488,9 @@ app.get('/api/tournaments', async (req, res) => {
 app.get('/api/tournaments/:id', async (req, res) => {
   const viewer = await userFromToken(tokenFrom(req));
   const tournament = await getTournament(req.params.id);
-  if (!tournament.enabled || tournament.status === 'Hidden') throw fail(404, 'This cup is not on at the moment.');
+  // The desk can look at a cup that is switched off, to share a winner after it has left the site.
+  const seen = tournament.enabled || viewer?.role === 'staff';
+  if (!seen || tournament.status === 'Hidden') throw fail(404, 'This cup is not on at the moment.');
   res.json({
     tournament: await publicTournament(tournament, viewer?.id || null),
     hall_of_fame: await hallOfFame()

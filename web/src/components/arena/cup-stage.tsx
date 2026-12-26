@@ -9,7 +9,7 @@ import { prefersReducedMotion } from "@/lib/gsap";
 import { loadArt, type Art } from "./stage/art";
 import { onRing, paintStage, shineOf } from "./stage/paint";
 import { planOf, type Plan } from "./stage/plan";
-import { boutName, boutsOf, freshFrom, nameOf, newsOf, pathOf, tellOf, timelineOf, toldKeys, type Bout, type Show, type Timeline } from "./stage/show";
+import { boutName, boutsOf, freshFrom, hasScore, nameOf, newsOf, pathOf, tellOf, timelineOf, toldKeys, type Bout, type Show, type Timeline } from "./stage/show";
 
 type Mode = "playing" | "held" | "end";
 type Target = { key: string; label: string; side?: string; bout?: Bout; x: number; y: number; w: number; h: number };
@@ -57,7 +57,7 @@ function momentOf(line: Timeline, share: number): number {
 function boutLabel(bout: Bout): string {
   const what = `${boutName(bout.label)}: ${nameOf(bout.a, "@")} against ${nameOf(bout.b, "@")}`;
   if (bout.state === "live") return `${what}, on now`;
-  if (bout.state === "done") return `${what}, ${bout.walkover ? "walkover" : `${bout.scoreA ?? 0} to ${bout.scoreB ?? 0}`}`;
+  if (bout.state === "done") return `${what}, ${bout.walkover ? "walkover" : hasScore(bout) ? `${bout.scoreA} to ${bout.scoreB}` : `won by ${nameOf(bout.winner === bout.a?.id ? bout.a : bout.b, "@")}`}`;
   return bout.time ? `${what}, ${bout.time}` : what;
 }
 

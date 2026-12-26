@@ -64,7 +64,8 @@ test('a cup runs over the API, from the switch to the result', async () => {
   });
   assert.equal(made.status, 201);
   const cup = `/tournaments/${made.data.tournament.id}`;
-  assert.equal((await call(cup)).status, 404);
+  assert.equal((await call(cup, { token: players[0].token })).status, 404);
+  assert.equal((await call(cup)).data.tournament.on_site, false);
   assert.equal((await call(`/admin${cup}`, { token: players[0].token, body: { enabled: true } })).status, 403);
   await call(`/admin${cup}`, { body: { enabled: true } });
   assert.equal((await call(cup)).data.tournament.registration_open, true);
@@ -105,6 +106,16 @@ test('a cup runs over the API, from the switch to the result', async () => {
   assert.equal(done.status, 'Completed');
   assert.equal(done.champion.username, 'cai');
   assert.equal(done.champion.partner.username, 'dee');
+  // Off the site, the desk still has the winners to share; nobody else sees the cup.
+  assert.deepEqual((await call('/admin/tournaments')).data.tournaments.find((row) => row.id === made.data.tournament.id).champions.map((who) => who.username), ['cai', 'dee']);
+  // Just won, so it is the first cup at the desk; a day later it goes below the ones to come.
+  assert.equal((await call('/admin/tournaments')).data.tournaments[0].id, made.data.tournament.id);
+  await db.prepare("UPDATE tournaments SET completed_at = '2020-01-05 21:00' WHERE id = ?").run(made.data.tournament.id);
+  assert.equal((await call('/admin/tournaments')).data.tournaments.at(-1).id, made.data.tournament.id);
+  await call(`/admin${cup}`, { body: { enabled: false } });
+  assert.equal((await call(cup)).data.tournament.champion.username, 'cai');
+  assert.equal((await call(cup, { token: players[0].token })).status, 404);
+  assert.equal((await call(cup, { token: '' })).status, 404);
 });
 
 test('the public cup list has no ranking of members and their XP', async () => {

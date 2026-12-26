@@ -9,15 +9,15 @@ import { prefersReducedMotion } from "@/lib/gsap";
 import { loadArt, type Art } from "./stage/art";
 import { makeFilm } from "./stage/film";
 import type { Show } from "./stage/show";
-import { paintStory, STORY, type Story } from "./stage/story";
+import { paintStory, SHAPES, type Shape, type Story } from "./stage/story";
 
 /** Films already made, so that going back to one costs nothing. */
 const films = new WeakMap<Show, Map<string, Blob>>();
 
-function sheet(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+function sheet({ w, h }: { w: number; h: number }): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
   const canvas = document.createElement("canvas");
-  canvas.width = STORY.w;
-  canvas.height = STORY.h;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext("2d", { alpha: false });
   return ctx ? { canvas, ctx } : null;
 }
@@ -34,18 +34,19 @@ function save(file: File) {
 }
 
 /** The story, playing over and over. */
-function Preview({ show, story, art }: { show: Show; story: Story; art: Art | null }) {
+function Preview({ show, story, shape, posting, art }: { show: Show; story: Story; shape: Shape; posting: boolean; art: Art | null }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const el = canvas.current;
     const ctx = el?.getContext("2d", { alpha: false });
     if (!el || !ctx || !art) return;
-    const scale = Math.min(1, (el.clientWidth * Math.min(2, window.devicePixelRatio || 1)) / STORY.w) || 0.5;
-    el.width = Math.round(STORY.w * scale);
-    el.height = Math.round(STORY.h * scale);
+    const { w, h } = SHAPES[shape];
+    const scale = Math.min(1, (el.clientWidth * Math.min(2, window.devicePixelRatio || 1)) / w) || 0.5;
+    el.width = Math.round(w * scale);
+    el.height = Math.round(h * scale);
     const paint = (t: number) => {
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      paintStory(ctx, art, show, story, t);
+      paintStory(ctx, art, show, story, t, shape);
     };
     if (prefersReducedMotion()) {
       paint(story.still);
@@ -62,13 +63,18 @@ function Preview({ show, story, art }: { show: Show; story: Story; art: Art | nu
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [show, story, art]);
+  }, [show, story, shape, art]);
   return (
     <canvas
       ref={canvas}
       role="img"
-      aria-label={`${story.label}: ${show.title}, as an Instagram story`}
-      className="aspect-[9/16] h-[clamp(16rem,100svh-21rem,34rem)] rounded-[1.25rem] bg-canvas shadow-[0_30px_80px_-30px_rgb(0_0_0/0.9)] ring-1 ring-white/10"
+      aria-label={`${story.label}: ${show.title}, as an Instagram ${shape}`}
+      className={cn(
+        "rounded-[1.25rem] bg-canvas shadow-[0_30px_80px_-30px_rgb(0_0_0/0.9)] ring-1 ring-white/10",
+        shape === "post" ? "aspect-[4/5] w-[min(100%,max(13rem,calc((100svh-24.5rem)*0.8)))]" : "aspect-[9/16]",
+        // The choice of shape takes a row of its own.
+        shape === "story" && (posting ? "h-[clamp(16rem,100svh-24.5rem,34rem)]" : "h-[clamp(16rem,100svh-21rem,34rem)]"),
+      )}
     />
   );
 }
@@ -80,19 +86,65 @@ type Making = { state: "making"; share: number } | { state: "ready"; file: File 
  * film is made here while it is being looked at, so that sharing it is one
  * tap; where the browser can't make films there is always the picture.
  */
-export function StoryDialog({ show, link, stories, open, onOpenChange }: { show: Show; link?: string; stories: Story[]; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function StoryDialog({
+  show,
+  link,
+  posting = false,
+  stories,
+  open,
+  onOpenChange,
+}: {
+  show: Show;
+  link?: string;
+  /** Offers the shape of a post too. */
+  posting?: boolean;
+  stories: Story[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[26rem] justify-items-center gap-4 p-5 pt-6 sm:p-6">
-        {open && stories.length ? <StoryBody key={stories[0].id} show={show} link={link} stories={stories} /> : null}
+        {open && stories.length ? <StoryBody key={stories[0].id} show={show} link={link} posting={posting} stories={stories} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function StoryBody({ show, link, stories }: { show: Show; link?: string; stories: Story[] }) {
+/** A row of choices, one of them on. */
+function Choice<T extends string>({ label, options, value, onChange }: { label: string; options: { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
+  return (
+    <div role="tablist" aria-label={label} className="no-scrollbar -my-1 flex max-w-full gap-1 overflow-x-auto rounded-full bg-white/[0.05] p-1">
+      {options.map((one) => (
+        <button
+          key={one.id}
+          type="button"
+          role="tab"
+          aria-selected={one.id === value}
+          onClick={() => onChange(one.id)}
+          className={cn(
+            "press h-9 shrink-0 rounded-full px-4 text-[0.8125rem] outline-none focus-visible:ring-2 focus-visible:ring-focus",
+            one.id === value ? "bg-fg text-canvas" : "text-fg-muted",
+          )}
+        >
+          {one.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const SHAPE_NAMES: { id: Shape; label: string }[] = [
+  { id: "story", label: "For a story" },
+  { id: "post", label: "For a post" },
+];
+
+function StoryBody({ show, link, posting, stories }: { show: Show; link?: string; posting: boolean; stories: Story[] }) {
   const [id, setId] = useState(stories[0].id);
   const story = stories.find((one) => one.id === id) ?? stories[0];
+  const [shape, setShape] = useState<Shape>("story");
+  /** This story in this shape. */
+  const key = `${story.id}-${shape}`;
   const [art, setArt] = useState<Art | null>(null);
   const [making, setMaking] = useState<{ id: string } & Making>({ id: "", state: "making", share: 0 });
   const [note, setNote] = useState("");
@@ -108,33 +160,33 @@ function StoryBody({ show, link, stories }: { show: Show; link?: string; stories
     };
   }, [faces]);
 
-  const name = `${slug(show.title)}-${slug(story.label)}`;
+  const name = `${slug(show.title)}-${slug(story.label)}${shape === "post" ? "-post" : ""}`;
   useEffect(() => {
     if (!art) return;
     const stop = new AbortController();
     const done = (blob: Blob | null) => {
       if (stop.signal.aborted) return;
-      setMaking(blob ? { id: story.id, state: "ready", file: new File([blob], `${name}.mp4`, { type: "video/mp4" }) } : { id: story.id, state: "none" });
+      setMaking(blob ? { id: key, state: "ready", file: new File([blob], `${name}.mp4`, { type: "video/mp4" }) } : { id: key, state: "none" });
     };
-    const kept = films.get(show)?.get(story.id);
+    const kept = films.get(show)?.get(key);
     // Not at once: somebody looking through the stories needs only the last.
     const timer = window.setTimeout(async () => {
       if (kept) return done(kept);
-      const paper = sheet();
+      const paper = sheet(SHAPES[shape]);
       if (!paper) return done(null);
-      setMaking({ id: story.id, state: "making", share: 0 });
+      setMaking({ id: key, state: "making", share: 0 });
       const blob = await makeFilm({
-        width: STORY.w,
-        height: STORY.h,
+        width: SHAPES[shape].w,
+        height: SHAPES[shape].h,
         seconds: story.seconds,
         canvas: paper.canvas,
-        paint: (t) => paintStory(paper.ctx, art, show, story, t),
-        onProgress: (share) => !stop.signal.aborted && setMaking({ id: story.id, state: "making", share }),
+        paint: (t) => paintStory(paper.ctx, art, show, story, t, shape),
+        onProgress: (share) => !stop.signal.aborted && setMaking({ id: key, state: "making", share }),
         signal: stop.signal,
       });
       if (blob) {
         const all = films.get(show) ?? new Map<string, Blob>();
-        films.set(show, all.set(story.id, blob));
+        films.set(show, all.set(key, blob));
       }
       done(blob);
     }, kept ? 0 : 350);
@@ -142,9 +194,9 @@ function StoryBody({ show, link, stories }: { show: Show; link?: string; stories
       window.clearTimeout(timer);
       stop.abort();
     };
-  }, [art, show, story, name]);
+  }, [art, show, story, shape, key, name]);
 
-  const now: Making = making.id === story.id ? making : { state: "making", share: 0 };
+  const now: Making = making.id === key ? making : { state: "making", share: 0 };
   const film = now.state === "ready" ? now.file : null;
   const canShare = (file: File) => typeof navigator !== "undefined" && Boolean(navigator.canShare?.({ files: [file] }));
 
@@ -173,9 +225,9 @@ function StoryBody({ show, link, stories }: { show: Show; link?: string; stories
   }
 
   async function picture(): Promise<File | null> {
-    const paper = art && sheet();
+    const paper = art && sheet(SHAPES[shape]);
     if (!paper) return null;
-    paintStory(paper.ctx, art, show, story, story.still);
+    paintStory(paper.ctx, art, show, story, story.still, shape);
     const blob = await new Promise<Blob | null>((done) => paper.canvas.toBlob(done, "image/png"));
     return blob && new File([blob], `${name}.png`, { type: "image/png" });
   }
@@ -183,30 +235,30 @@ function StoryBody({ show, link, stories }: { show: Show; link?: string; stories
   return (
     <>
       <DialogTitle className="justify-self-start pr-10">Ready to post</DialogTitle>
-      <DialogDescription className="sr-only">A moving story for Instagram, 1080 by 1920. Share it, or save it as a video or a picture.</DialogDescription>
+      <DialogDescription className="sr-only">A moving story for Instagram. Share it, or save it as a video or a picture.</DialogDescription>
       {stories.length > 1 ? (
-        <div role="tablist" aria-label="Stories" className="no-scrollbar -my-1 flex max-w-full gap-1 overflow-x-auto rounded-full bg-white/[0.05] p-1">
-          {stories.map((one) => (
-            <button
-              key={one.id}
-              type="button"
-              role="tab"
-              aria-selected={one.id === story.id}
-              onClick={() => {
-                setId(one.id);
-                setNote("");
-              }}
-              className={cn(
-                "press h-9 shrink-0 rounded-full px-4 text-[0.8125rem] outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                one.id === story.id ? "bg-fg text-canvas" : "text-fg-muted",
-              )}
-            >
-              {one.label}
-            </button>
-          ))}
-        </div>
+        <Choice
+          label="Stories"
+          options={stories}
+          value={story.id}
+          onChange={(next) => {
+            setId(next);
+            setNote("");
+          }}
+        />
       ) : null}
-      <Preview show={show} story={story} art={art} />
+      {posting ? (
+        <Choice
+          label="Shape"
+          options={SHAPE_NAMES}
+          value={shape}
+          onChange={(next) => {
+            setShape(next);
+            setNote("");
+          }}
+        />
+      ) : null}
+      <Preview show={show} story={story} shape={shape} posting={posting} art={art} />
       <div className="flex w-full flex-col gap-2">
         {now.state !== "none" ? (
           <button
@@ -259,7 +311,7 @@ function StoryBody({ show, link, stories }: { show: Show; link?: string; stories
           ) : null}
         </div>
         <p className="min-h-[1.4em] text-center text-[0.8125rem] text-fg-subtle">
-          {note || (now.state === "none" ? "This browser can't make videos, but the picture is ready." : film && canShare(film) ? "Pick Instagram, then Story." : "")}
+          {note || (now.state === "none" ? "This browser can't make videos, but the picture is ready." : film && canShare(film) ? `Pick Instagram, then ${shape === "post" ? "Post" : "Story"}.` : "")}
         </p>
       </div>
     </>

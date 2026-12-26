@@ -127,9 +127,12 @@ export function boutName(label: string): string {
   return label.replace(/s$/i, "").toLowerCase().replace(/^./, (c) => c.toUpperCase());
 }
 
-/** The score with the winner's first, as it is said: "2–1". */
+/** A result can be only who won: then there is no score to show. */
+export const hasScore = (bout: Bout) => !bout.walkover && bout.scoreA !== null && bout.scoreB !== null;
+
+/** The score with the winner's first, as it is said: "2–1"; nothing where none was kept. */
 export function scoreLine(bout: Bout): string {
-  if (bout.walkover) return "walkover";
+  if (!hasScore(bout)) return "";
   const [hi, lo] = [bout.scoreA ?? 0, bout.scoreB ?? 0].sort((x, y) => y - x);
   return `${hi}–${lo}`;
 }
@@ -191,7 +194,7 @@ export function pathOf(show: Show, id: string): string {
   for (const b of own) {
     if (b.state === "bye") said.push("went straight through the first round");
     else if (b.state === "done") {
-      const line = b.winner === id ? `beat ${other(b)}${b.walkover ? " by walkover" : ` ${scoreLine(b)}`}` : `lost to ${other(b)}${b.walkover ? "" : ` ${scoreLine(b)}`}`;
+      const line = b.winner === id ? `beat ${other(b)} ${b.walkover ? "by walkover" : scoreLine(b)}`.trimEnd() : `lost to ${other(b)} ${scoreLine(b)}`.trimEnd();
       said.push(b === show.third ? `${line} for third place` : line);
     }
   }
@@ -219,7 +222,7 @@ export function tellOf(show: Show, beat: Beat): string {
   if (beat.kind === "bout" && bout) {
     const won = bout.winner === bout.a?.id;
     const [winner, loser] = won ? [bout.a, bout.b] : [bout.b, bout.a];
-    return bout.walkover ? `${nameOf(winner, "@")} went through by walkover.` : `${nameOf(winner, "@")} beat ${nameOf(loser, "@")} ${scoreLine(bout)}.`;
+    return bout.walkover ? `${nameOf(winner, "@")} went through by walkover.` : `${`${nameOf(winner, "@")} beat ${nameOf(loser, "@")} ${scoreLine(bout)}`.trimEnd()}.`;
   }
   if (beat.kind === "byes") {
     const through = boutsOf(show).filter((b) => b.state === "bye").map((b) => nameOf(b.a ?? b.b, "@"));

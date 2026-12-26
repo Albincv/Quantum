@@ -1,6 +1,6 @@
 import type { Art } from "./art";
 import { along, lengthOf, rounded, type Place, type Plan, type Pt } from "./plan";
-import { boutsOf, clamp01, pace, type Bout, type Show, type Side, type Timeline } from "./show";
+import { boutsOf, clamp01, hasScore, pace, type Bout, type Show, type Side, type Timeline } from "./show";
 import { paintTrophy, type Look } from "./trophy";
 
 export const LAMP = "#ffb054";
@@ -506,7 +506,18 @@ export function paintStage(ctx: CanvasRenderingContext2D, scene: Scene) {
       ctx.textBaseline = "middle";
       ctx.textAlign = "center";
       const drop = size * 0.06;
-      if (done && !bout.walkover) {
+      if (done && !bout.walkover && !hasScore(bout)) {
+        // Only who won: a tick, and the winner's light says the rest.
+        const u = size * 0.4;
+        ctx.strokeStyle = LAMP;
+        ctx.lineWidth = Math.max(1.4, size * 0.16);
+        ctx.lineCap = ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(-u, 0);
+        ctx.lineTo(-u * 0.25, u * 0.7);
+        ctx.lineTo(u, -u * 0.7);
+        ctx.stroke();
+      } else if (done && !bout.walkover) {
         ctx.font = art.font(size * 1.16, 600, "semi-expanded");
         const gap = size * 0.95;
         const first = bout.winner === bout.a?.id;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeftRight, Clock, Eye, EyeOff, Minus, Play, Plus, Shuffle, Undo2 } from "lucide-react";
+import { ArrowLeftRight, Check, Clock, Eye, EyeOff, Minus, Play, Plus, Shuffle, Undo2 } from "lucide-react";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,8 @@ const sidesOf = (match: AdminMatch) =>
   ] as const;
 const timeOf = (match: AdminMatch) => match.scheduled_at?.split(" ")[1] ?? "";
 const isOpen = (match: AdminMatch) => ["Scheduled", "Live"].includes(match.status);
+/** A result can be only who won. */
+const hasScore = (match: AdminMatch) => !match.walkover && match.score1 !== null && match.score2 !== null;
 const isReady = (match: AdminMatch) => Boolean(match.player1_registration_id && match.player2_registration_id);
 
 /** "Semi Finals" is the round; one match of it is "Semi final 1". */
@@ -55,8 +57,10 @@ function Score({ name, value, onChange }: { name: string; value: string; onChang
   );
 }
 
-/** Starting a match and entering its score. The higher score wins, and the winner goes on by themselves. */
+/** Starting a match and saying who won, who then goes on by themselves. A score can be added: then the higher one wins. */
 function PlayMatch({ cup, match, desk, onDone }: { cup: AdminCup; match: AdminMatch; desk: Desk; onDone?: () => void }) {
+  const [winner, setWinner] = useState<string | null>(null);
+  const [scoring, setScoring] = useState(false);
   const [scores, setScores] = useState<[string, string]>(["0", "0"]);
   const key = `match-${match.id}`;
   const busy = desk.busyKey === key;
@@ -64,6 +68,7 @@ function PlayMatch({ cup, match, desk, onDone }: { cup: AdminCup; match: AdminMa
     desk.run(key, `/api/admin/tournaments/${cup.id}/matches/${match.id}`, body, success, "Could not change that match.");
   const sides = sidesOf(match);
   const level = Number(scores[0]) === Number(scores[1]);
+  const undecided = scoring ? level : !winner;
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -72,21 +77,57 @@ function PlayMatch({ cup, match, desk, onDone }: { cup: AdminCup; match: AdminMa
       : match.round_label === "Final"
         ? "Result saved. The cup has its champion."
         : "Result saved. The winner goes through.";
-    if (await act({ action: "result", score1: scores[0] || "0", score2: scores[1] || "0" }, said)) onDone?.();
+    const result = scoring ? { score1: scores[0] || "0", score2: scores[1] || "0" } : { winner_registration_id: winner };
+    if (await act({ action: "result", ...result }, said)) onDone?.();
   }
 
   return (
     <form onSubmit={save} className="flex min-w-0 flex-col gap-3 sm:max-w-md">
-      {sides.map((side, i) => (
-        <span key={i} className="flex items-center justify-between gap-3">
-          <span className="min-w-0 text-[0.9375rem] leading-snug wrap-anywhere text-fg">{side.name}</span>
-          <Score
-            name={side.name ?? TBD}
-            value={scores[i]}
-            onChange={(next) => setScores((was) => (i ? [was[0], next] : [next, was[1]]))}
-          />
+      <span className="flex items-center justify-between gap-3">
+        <span id={`won-${match.id}`} className="text-sm text-fg-muted">
+          {scoring ? "Higher score wins" : "Who won?"}
         </span>
-      ))}
+        <button
+          type="button"
+          onClick={() => setScoring((on) => !on)}
+          className="-my-2 inline-flex min-h-11 items-center rounded-sm text-sm text-fg-muted underline decoration-white/25 underline-offset-4 outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          {scoring ? "Just the winner" : "Add the score"}
+        </button>
+      </span>
+      {scoring ? (
+        sides.map((side, i) => (
+          <span key={i} className="flex items-center justify-between gap-3">
+            <span className="min-w-0 text-[0.9375rem] leading-snug wrap-anywhere text-fg">{side.name}</span>
+            <Score
+              name={side.name ?? TBD}
+              value={scores[i]}
+              onChange={(next) => setScores((was) => (i ? [was[0], next] : [next, was[1]]))}
+            />
+          </span>
+        ))
+      ) : (
+        <span role="group" aria-labelledby={`won-${match.id}`} className="grid grid-cols-2 gap-2">
+          {sides.map((side) => {
+            const on = winner === side.id;
+            return (
+              <button
+                key={side.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setWinner(on ? null : side.id)}
+                className={cn(
+                  "flex min-h-16 min-w-0 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-center text-[0.9375rem] leading-snug outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus",
+                  on ? "border-violet bg-violet/25 font-medium text-fg" : "border-hairline-strong bg-white/[0.03] text-fg hover:border-white/25",
+                )}
+              >
+                {on ? <Check aria-hidden="true" className="size-4 shrink-0 text-violet-soft" /> : null}
+                <span className="min-w-0 wrap-anywhere">{side.name}</span>
+              </button>
+            );
+          })}
+        </span>
+      )}
       <span className="mt-1 flex flex-wrap items-center gap-2">
         {match.status === "Scheduled" ? (
           <Button variant="secondary" disabled={busy} onClick={() => void act({ action: "start" }, "Match started.")}>
@@ -97,10 +138,9 @@ function PlayMatch({ cup, match, desk, onDone }: { cup: AdminCup; match: AdminMa
             Not started yet
           </Button>
         )}
-        <Button type="submit" disabled={busy || level}>
+        <Button type="submit" disabled={busy || undecided}>
           Save result
         </Button>
-        {level ? <span className="text-xs text-fg-subtle">Higher score wins.</span> : null}
       </span>
     </form>
   );
@@ -228,8 +268,12 @@ function Sides({ match, absent }: { match: AdminMatch; absent?: ReadonlySet<stri
         return (
           <span key={i} className={cn("flex items-baseline justify-between gap-3", !side.name || (match.winner_registration_id && !won) ? "text-fg-subtle" : "text-fg")}>
             <span className={cn("min-w-0 truncate", won && "font-medium")}>{side.name ?? TBD}</span>
-            {match.status === "Completed" && !match.walkover ? (
-              <span className="tnum">{side.score ?? 0}</span>
+            {match.status === "Completed" && hasScore(match) ? (
+              <span className="tnum">{side.score}</span>
+            ) : match.status === "Completed" && won ? (
+              <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+                <Check aria-hidden="true" className="size-3.5" /> Won
+              </span>
             ) : side.id && absent?.has(side.id) ? (
               <span className="text-xs">Absent</span>
             ) : null}

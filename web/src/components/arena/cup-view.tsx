@@ -8,7 +8,7 @@ import { UserAvatar } from "@/components/account/user-avatar";
 import type { TournamentDetail } from "@/lib/api";
 import { CupStage } from "./cup-stage";
 import { StoryDialog } from "./story-dialog";
-import { boutName, liveBout, matchesOf, nameOf, toShow, type Bout, type Show, type Side } from "./stage/show";
+import { boutName, hasScore, liveBout, matchesOf, nameOf, toShow, type Bout, type Show, type Side } from "./stage/show";
 import { boutStory, storiesOf, type Story } from "./stage/story";
 
 /** Large type that shrinks to hold its longest line (`--n` letters), or on a
@@ -81,6 +81,7 @@ function Face({ side, size }: { side: Side | null; size: number }) {
 
 function BoutRow({ bout, onOpen }: { bout: Bout; onOpen: () => void }) {
   const played = bout.state === "done" && !bout.walkover;
+  const scored = hasScore(bout);
   const line = (side: Side | null, score: number | null) => {
     const won = Boolean(side && bout.winner === side.id);
     const tone = won ? "text-lamp-soft" : bout.winner ? "text-fg-subtle" : side ? "text-fg" : "text-fg-muted";
@@ -88,7 +89,8 @@ function BoutRow({ bout, onOpen }: { bout: Bout; onOpen: () => void }) {
       <span className="flex items-center gap-3">
         <Face side={side} size={28} />
         <span className={cn("min-w-0 flex-1 truncate", tone)}>{nameOf(side, "@")}</span>
-        {played ? <span className={cn("text-figure text-lg leading-none", tone)}>{score ?? 0}</span> : null}
+        {played && scored ? <span className={cn("text-figure text-lg leading-none", tone)}>{score}</span> : null}
+        {played && !scored && won ? <span className={cn("text-sm leading-none", tone)}>Won</span> : null}
       </span>
     );
   };
@@ -127,6 +129,8 @@ export function CupView({
   aside,
   onSeat,
   remember = true,
+  posting = false,
+  sharing: shareFirst = false,
 }: {
   cup: TournamentDetail;
   /** The cup's own address on the site; a practice cup has none. */
@@ -139,10 +143,14 @@ export function CupView({
   aside?: ReactNode;
   onSeat?: () => void;
   remember?: boolean;
+  /** For the lounge's own page: also makes the shape of a post, not only a story. */
+  posting?: boolean;
+  /** Opens with the story already up. */
+  sharing?: boolean;
 }) {
   const show = useMemo(() => toShow(cup), [cup]);
-  const [stories, setStories] = useState<Story[]>([]);
-  const [sharing, setSharing] = useState(false);
+  const [stories, setStories] = useState<Story[]>(() => (shareFirst ? storiesOf(show) : []));
+  const [sharing, setSharing] = useState(shareFirst);
   const share = (list: Story[]) => {
     setStories(list);
     setSharing(true);
@@ -260,7 +268,7 @@ export function CupView({
           {aside}
         </div>
       </section>
-      <StoryDialog show={show} link={link} stories={stories} open={sharing} onOpenChange={setSharing} />
+      <StoryDialog show={show} link={link} posting={posting} stories={stories} open={sharing} onOpenChange={setSharing} />
     </>
   );
 }

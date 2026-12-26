@@ -2,7 +2,7 @@ import { LOUNGE } from "@/lib/data";
 import type { Art } from "./art";
 import { easeInOut, easeOut, FG, fitted, glow, LAMP, LAMP_SOFT, land, MUTED, paintFace, paintStage, pillPath } from "./paint";
 import { planOf, type Plan } from "./plan";
-import { boutName, clamp01, liveBout, nameOf, nextBout, scoreLine, tellOf, timelineOf, type Bout, type Show, type Side } from "./show";
+import { boutName, clamp01, hasScore, liveBout, nameOf, nextBout, scoreLine, tellOf, timelineOf, type Bout, type Show, type Side } from "./show";
 import { paintTrophy } from "./trophy";
 
 /*
@@ -13,6 +13,20 @@ import { paintTrophy } from "./trophy";
  */
 
 export const STORY = { w: 1080, h: 1920 };
+
+/** The two shapes Instagram takes: a story, and a post on the profile. */
+export type Shape = "story" | "post";
+export const SHAPES: Record<Shape, { w: number; h: number }> = { story: STORY, post: { w: 1080, h: 1350 } };
+
+/*
+ * A post is the story drawn smaller, whole: from just above the name at the
+ * top to just below the handle at the foot, with the night going on past
+ * both sides.
+ */
+const POST = { top: 104, bottom: 1880 };
+const POST_SCALE = SHAPES.post.h / (POST.bottom - POST.top);
+/** How far the night reaches past each side of the story. */
+const BLEED = 180;
 
 export type Story = { id: string; label: string; seconds: number; /** The moment kept as a picture. */ still: number } & (
   | { kind: "open" | "bracket" | "champion" }
@@ -43,9 +57,9 @@ const plain = (text: string) => text.replaceAll("@", "");
 
 /* ---------------------------------------------------------------- the night behind it */
 
-const STARS = Array.from({ length: 90 }, (_, i) => {
+const STARS = Array.from({ length: 120 }, (_, i) => {
   const own = (i * 0.754877) % 1;
-  return { x: ((i * 0.61803) % 1) * STORY.w, y: ((i * 0.56984 + 0.13) % 1) * STORY.h * 0.86, own };
+  return { x: ((i * 0.61803) % 1) * (STORY.w + BLEED * 2) - BLEED, y: ((i * 0.56984 + 0.13) % 1) * STORY.h * 0.86, own };
 });
 
 function night(ctx: CanvasRenderingContext2D, art: Art, t: number, warm: number, at: number) {
@@ -55,7 +69,7 @@ function night(ctx: CanvasRenderingContext2D, art: Art, t: number, warm: number,
   sky.addColorStop(0.82, "#0d1730");
   sky.addColorStop(1, "#16264c");
   ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, STORY.w, STORY.h);
+  ctx.fillRect(-BLEED, 0, STORY.w + BLEED * 2, STORY.h);
   for (const star of STARS) {
     ctx.globalAlpha = 0.12 + 0.4 * star.own * (0.6 + 0.4 * Math.sin(t * (0.8 + star.own) + star.own * 40));
     ctx.fillStyle = "#cfdcff";
@@ -311,7 +325,7 @@ function championStory(ctx: CanvasRenderingContext2D, art: Art, show: Show, t: n
     const loser = final.winner === final.a?.id ? final.b : final.a;
     ctx.fillStyle = MUTED;
     ctx.font = art.font(36, 400);
-    ctx.fillText(fitted(ctx, final.walkover ? "by walkover in the final" : `${scoreLine(final)} against ${nameOf(loser)} in the final`, 940), 540, under + 142);
+    ctx.fillText(fitted(ctx, final.walkover ? "by walkover in the final" : hasScore(final) ? `${scoreLine(final)} against ${nameOf(loser)} in the final` : `beat ${nameOf(loser)} in the final`, 940), 540, under + 142);
   }
   ctx.globalAlpha = 1;
   foot(ctx, art);
@@ -382,7 +396,16 @@ function boutStoryPaint(ctx: CanvasRenderingContext2D, art: Art, show: Show, bou
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  if (bout.state === "done" && !bout.walkover) {
+  if (bout.state === "done" && !bout.walkover && !hasScore(bout)) {
+    // Only who won: said on the winner's side of the light.
+    const first = bout.winner === bout.a?.id;
+    const e = easeOut((t - tellAt) / 0.6);
+    ctx.font = art.font(150, 300, "expanded");
+    ctx.globalAlpha = e;
+    ctx.fillStyle = LAMP;
+    ctx.fillText(show.teams ? "Win" : "Wins", first ? 306 : 774, (first ? mid - 104 : mid + 104) + (1 - e) * 40);
+    ctx.globalAlpha = 1;
+  } else if (bout.state === "done" && !bout.walkover) {
     // Each on its player's side of the light. They count up together, and the
     // winner's lights.
     const counted = (n: number) => String(Math.round(n * clamp01((t - 0.9) / 0.9)));
@@ -422,11 +445,15 @@ function boutStoryPaint(ctx: CanvasRenderingContext2D, art: Art, show: Show, bou
   foot(ctx, art);
 }
 
-/** One frame of a story, `t` seconds in, on a canvas scaled to 1080 × 1920. */
-export function paintStory(ctx: CanvasRenderingContext2D, art: Art, show: Show, story: Story, t: number) {
+/** One frame of a story, `t` seconds in, on a canvas scaled to its shape: 1080 × 1920, or 1080 × 1350 for a post. */
+export function paintStory(ctx: CanvasRenderingContext2D, art: Art, show: Show, story: Story, t: number, shape: Shape = "story") {
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = "source-over";
+  if (shape === "post") {
+    ctx.translate((SHAPES.post.w - STORY.w * POST_SCALE) / 2, -POST.top * POST_SCALE);
+    ctx.scale(POST_SCALE, POST_SCALE);
+  }
   if (story.kind === "open") openStory(ctx, art, show, t);
   else if (story.kind === "bracket") bracketStory(ctx, art, show, t);
   else if (story.kind === "champion" && show.champion) championStory(ctx, art, show, t);

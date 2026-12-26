@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { CalendarClock, ChevronDown, Loader2, Play, Plus, Trophy } from "lucide-react";
+import { CalendarClock, ChevronDown, Eye, Loader2, Play, Plus, Share2, Trophy } from "lucide-react";
+import { UserAvatar } from "@/components/account/user-avatar";
 import { Badge, statusVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NativeSelect } from "@/components/ui/input";
@@ -42,6 +43,8 @@ export type AdminCup = {
   match_minutes: number;
   registration_open: boolean;
   champion_username: string | null;
+  /** The winner, or both of the winning team; none until the final is decided. */
+  champions?: { username: string; avatar: string }[];
   /** The hours the room is kept for the cup, and whoever else has it then. */
   room: { from: string; until: string; clashes: { name: string; reference: string | null; from: string; until: string }[] } | null;
 };
@@ -467,7 +470,57 @@ function EntryRow({ cup, reg, canReplace, desk }: { cup: AdminCup; reg: AdminReg
   );
 }
 
-function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registrations: AdminRegistration[]; matches: AdminMatch[]; desk: Desk }) {
+/** Who took the cup, whom they beat and who came third, with the picture to post. */
+function Winner({ cup, matches, onCup }: { cup: AdminCup; matches: AdminMatch[]; onCup: (share: boolean) => void }) {
+  const beaten = (match: AdminMatch | undefined, won: boolean) =>
+    match ? ((match.winner_registration_id === match.player1_registration_id) === won ? match.player1_name : match.player2_name) : null;
+  const second = beaten(matches.find((match) => match.round_label === "Final"), false);
+  const third = beaten(matches.find((match) => match.third_place), true);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-5 rounded-xl border border-violet/35 bg-violet/[0.07] p-4 sm:p-5">
+      <div className="flex min-w-0 items-center gap-4">
+        <span className="flex shrink-0">
+          {(cup.champions ?? []).map((who, i) => (
+            <UserAvatar key={who.username} avatar={who.avatar} alt="" size={56} className={i ? "-ml-4" : undefined} />
+          ))}
+        </span>
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-sm text-fg-muted">
+            <Trophy aria-hidden="true" className="size-4 text-violet-soft" /> {cup.team_size === 2 ? "Winners" : "Winner"}
+          </p>
+          <p className="mt-0.5 text-lg leading-snug font-medium wrap-anywhere text-fg">
+            {(cup.champion_username ?? "").split(" & ").map((name) => `@${name}`).join(" & ")}
+          </p>
+          <p className="mt-0.5 text-sm text-fg-muted">
+            {[second ? `Second: ${second}` : null, third ? `Third: ${third}` : null].filter(Boolean).join(". ")}
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => onCup(true)}>
+          <Share2 /> Share the winner
+        </Button>
+        <Button variant="secondary" onClick={() => onCup(false)}>
+          <Eye /> See the cup
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function CupCard({
+  cup,
+  registrations,
+  matches,
+  desk,
+  onCup,
+}: {
+  cup: AdminCup;
+  registrations: AdminRegistration[];
+  matches: AdminMatch[];
+  desk: Desk;
+  onCup: (share: boolean) => void;
+}) {
   const key = `cup-${cup.id}`;
   const busy = desk.busyKey === key;
   const path = `/api/admin/tournaments/${cup.id}`;
@@ -504,7 +557,6 @@ function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registr
             {cup.waitlist ? ` · ${cup.waitlist} waiting` : ""} · {inr(cup.entry_fee)} each · {cup.prize}
           </p>
           <p className="mt-3 text-sm text-fg-muted">
-            {cup.champion_username ? <span className="text-fg">Won by {cup.champion_username}. </span> : null}
             {where}
             {cup.room
               ? ` The room is kept for it from ${formatTime12(cup.room.from)}${cup.room.until === "00:00" ? " until closing" : `, and can be booked again from ${formatEnd12(cup.room.until)}`}.`
@@ -532,6 +584,19 @@ function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registr
           }
         />
       </div>
+
+      {over && cup.champion_username ? <Winner cup={cup} matches={matches} onCup={onCup} /> : null}
+
+      {!over && cup.enabled ? (
+        <div className="-mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => onCup(false)}>
+            <Eye /> See it as visitors do
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => onCup(true)}>
+            <Share2 /> Share to Instagram
+          </Button>
+        </div>
+      ) : null}
 
       {!over ? (
         <>
@@ -614,11 +679,14 @@ export function CupsPanel({
   loading,
   desk,
   onPractice,
+  onCup,
 }: {
   data: AdminTournamentsSnapshot | null;
   loading: boolean;
   desk: Desk;
   onPractice: () => void;
+  /** Opens a cup as visitors see it, with its story up if `share`. */
+  onCup: (id: string, share: boolean) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const cups = data?.tournaments ?? [];
@@ -656,6 +724,7 @@ export function CupsPanel({
             registrations={data?.registrations.filter((reg) => reg.tournament_id === cup.id) ?? []}
             matches={data?.matches.filter((match) => match.tournament_id === cup.id) ?? []}
             desk={desk}
+            onCup={(share) => onCup(cup.id, share)}
           />
         ))
       )}

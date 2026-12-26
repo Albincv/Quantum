@@ -317,6 +317,8 @@ export type TournamentDetail = TournamentFacts & {
       state: "done" | "current" | "upcoming";
     }>;
   };
+  /** Whether visitors can open the cup; the desk can look at one that is switched off. */
+  on_site?: boolean;
   /** The match for third place, in a cup that has one. It stands beside the bracket. */
   third_place?: TournamentMatch | null;
   now_playing: TournamentMatch | null;

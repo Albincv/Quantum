@@ -83,7 +83,7 @@ export function PracticeCup({ onClose }: { onClose: () => void }) {
         <p className="mt-3 text-[0.8125rem] text-fg-subtle">Practice cup. Only you can see it, and nothing is saved.</p>
       </div>
 
-      <CupView cup={cup} remember={false} />
+      <CupView cup={cup} remember={false} posting />
 
       <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="glass flex w-full max-w-[26rem] items-center gap-1 rounded-full bg-surface/85 p-1.5">

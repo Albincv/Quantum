@@ -1147,7 +1147,10 @@ async function stopMatch(tournamentId, matchId) {
   return { ok: true };
 }
 
-/** The higher score wins. With input.no_show, the named winner goes through unplayed. */
+/**
+ * Who won is enough. A score is an extra: given one, the higher score wins.
+ * With input.no_show, the named winner goes through unplayed.
+ */
 async function recordResult(tournamentId, matchId, input = {}) {
   const tournament = await getTournament(tournamentId);
   const match = await getMatch(tournament.id, matchId);
@@ -1163,17 +1166,24 @@ async function recordResult(tournamentId, matchId, input = {}) {
   }
   await requireTurn(tournament, match);
   const blank = (value) => value === undefined || value === null || String(value).trim() === '';
-  const score1 = Number(input.score1);
-  const score2 = Number(input.score2);
-  if (blank(input.score1) || blank(input.score2)
-    || ![score1, score2].every((score) => Number.isInteger(score) && score >= 0 && score <= 99)) {
-    throw fail(400, 'Enter a score between 0 and 99 for each side.');
+  const unscored = blank(input.score1) && blank(input.score2);
+  if (unscored && !named) throw fail(400, 'Choose who won.');
+  let winnerId = named;
+  let score = {};
+  if (!unscored) {
+    const score1 = Number(input.score1);
+    const score2 = Number(input.score2);
+    if (blank(input.score1) || blank(input.score2)
+      || ![score1, score2].every((value) => Number.isInteger(value) && value >= 0 && value <= 99)) {
+      throw fail(400, 'Enter a score between 0 and 99 for each side.');
+    }
+    if (score1 === score2) throw fail(400, "A match can't end level. Play on, then enter the final score.");
+    winnerId = score1 > score2 ? sides[0] : sides[1];
+    if (named && named !== winnerId) throw fail(400, 'The winner must have the higher score.');
+    score = { score1, score2 };
   }
-  if (score1 === score2) throw fail(400, "A match can't end level. Play on, then enter the final score.");
-  const winnerId = score1 > score2 ? sides[0] : sides[1];
-  if (named && named !== winnerId) throw fail(400, 'The winner must have the higher score.');
   await db.transaction(async () => {
-    await finishMatch(tournament, match, winnerId, { score1, score2 });
+    await finishMatch(tournament, match, winnerId, score);
     await settle(tournament);
     await refreshCup(tournament.id);
   });
@@ -1519,6 +1529,8 @@ async function publicTournament(tournament, viewerId) {
   const champions = championsOf(tournament, await championUsers([tournament]));
   return {
     ...cupFacts(tournament, matches, seatedIn(registrations)),
+    // Only the desk is ever told of a cup that isn't.
+    on_site: Boolean(Number(tournament.enabled)),
     station: tournament.station || STATION,
     match_minutes: Number(tournament.match_minutes || MATCH_MINUTES),
     progress: { completed: played, total: toPlay.length, percent: toPlay.length ? Math.round((played / toPlay.length) * 100) : 0 },
@@ -1681,6 +1693,8 @@ async function memberTournamentProfile(userId) {
 /** Everything the desk needs, for every cup, on or off. */
 async function adminSnapshot() {
   const order = { Live: 0, Open: 1, Closed: 1, Completed: 2 };
+  // A cup that has just been won stays at the top for a day, while its winner is news.
+  const rank = (cup) => (cup.status === 'Completed' && cup.completed_at && nowStamp() < addMinutes(cup.completed_at, 24 * 60) ? 0 : order[cup.status]);
   const all = await db.prepare("SELECT * FROM tournaments WHERE status != 'Hidden' ORDER BY sort_order, row_seq").all();
   const ids = all.map((tournament) => tournament.id);
   const matchesByCup = await matchesIn(ids);
@@ -1716,7 +1730,8 @@ async function adminSnapshot() {
           can_have_third: canHaveThirdPlace(matches) && !hasBegun(finalOf(matches)),
           match_minutes: slotLength(tournament),
           room: rooms.get(tournament.id) || null,
-          champion_username: championsOf(tournament, champions).map((user) => user.username).join(' & ') || null
+          champion_username: championsOf(tournament, champions).map((user) => user.username).join(' & ') || null,
+          champions: championsOf(tournament, champions)
         },
         registrations: registrations.map((registration) => ({
           id: registration.id,
@@ -1753,7 +1768,7 @@ async function adminSnapshot() {
     })
     // Otherwise the cups keep their places, so one never moves away from the
     // hand that just switched it or changed its date.
-    .sort((a, b) => order[a.cup.status] - order[b.cup.status]);
+    .sort((a, b) => rank(a.cup) - rank(b.cup));
   return {
     tournaments: cups.map((entry) => entry.cup),
     registrations: cups.flatMap((entry) => entry.registrations),
