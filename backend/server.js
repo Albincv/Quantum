@@ -7,6 +7,8 @@ const QRCode = require('qrcode');
 const ExcelJS = require('exceljs');
 
 const dbApi = require('./db');
+const { normPhone, phoneForms } = require('./phone');
+const { readPassword, createPasswordReset, readPasswordReset, usePasswordReset, changePassword } = require('./passwords');
 const { createQueue, close: closeDatabase } = require('./pg');
 const tournamentApi = require('./tournaments');
 
@@ -142,10 +144,6 @@ function promotionInput(input) {
   return { title, message, active: activeValue(input.active) };
 }
 
-function normPhone(value) {
-  return String(value || '').replace(/[^\d+]/g, '');
-}
-
 function validDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const [year, month, day] = value.split('-').map(Number);
@@ -156,6 +154,11 @@ function validDate(value) {
 
 async function freshUser(id) {
   return await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+}
+
+/** The account with this phone number, however it was typed. */
+async function userByPhone(phone) {
+  return await db.prepare('SELECT * FROM users WHERE phone = ANY(?) ORDER BY (phone = ?) DESC, row_seq LIMIT 1').get(phoneForms(phone), phone);
 }
 
 // Generates the 3-hour reminder and post-session follow-up, then (only when
@@ -220,14 +223,13 @@ app.post('/api/auth/register', async (req, res) => {
   const name = clean(req.body.name, 80);
   const email = clean(req.body.email, 150).toLowerCase();
   const phone = normPhone(req.body.phone);
-  const password = String(req.body.password || '');
   const requestedUsername = clean(req.body.username, 24).toLowerCase();
   const avatar = clean(req.body.avatar, 20).toLowerCase() || 'knight';
   if (name.length < 2) throw fail(400, 'Enter your name.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'Enter a valid email.');
   const digits = phone.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 15) throw fail(400, 'Enter a real phone number.');
-  if (password.length < 8 || password.length > 72) throw fail(400, 'Use a password of at least 8 characters.');
+  const password = readPassword(req.body.password);
   if (requestedUsername && !validUsername(requestedUsername)) {
     throw fail(400, 'Usernames use 3–18 letters, numbers, or underscores.');
   }
@@ -240,6 +242,8 @@ app.post('/api/auth/register', async (req, res) => {
   if (requestedReferral && !referrer) {
     throw fail(400, 'That invite code was not found. Check it with the friend who invited you.');
   }
+  const known = 'You already have an account with that email or phone. Sign in, or tap "Forgot password?" there.';
+  if (await userByPhone(phone)) throw fail(409, known);
   const username = requestedUsername || await uniqueUsername('', name);
   try {
     const id = nid('usr');
@@ -250,7 +254,7 @@ app.post('/api/auth/register', async (req, res) => {
       ) VALUES (?, ?, ?, ?, ?, 'member', 'Rookie', 0, 0, ?, ?, ?, 0, 0, 0, ?, ?)
     `).run(id, name, email, phone, hashPassword(password), await nextMemberId(), username, avatar, todayISO(), await newReferralCode());
   } catch (error) {
-    if (isUniqueViolation(error)) throw fail(409, 'An account with that email or phone already exists.');
+    if (isUniqueViolation(error)) throw fail(409, known);
     throw error;
   }
   const user = await db.prepare('SELECT * FROM users WHERE email = ?').get(email);
@@ -263,16 +267,35 @@ app.post('/api/auth/login', async (req, res) => {
   limit(`login:${req.ip}`);
   const raw = clean(req.body.identifier, 150);
   const email = raw.toLowerCase();
-  const phone = normPhone(raw);
-  const user = await db.prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR lower(member_id) = ? OR lower(username) = ?').get(email, phone, email, email);
-  if (!user || !verifyPassword(String(req.body.password || ''), user.password_hash)) {
-    throw fail(401, 'Those details do not match an account.');
-  }
+  const password = String(req.body.password || '');
+  // A handle can be made of digits, so one entry may name two accounts: the password says which.
+  const named = await db.prepare(`
+    SELECT * FROM users WHERE lower(email) = ? OR phone = ANY(?) OR lower(member_id) = ? OR lower(username) = ?
+    ORDER BY row_seq LIMIT 5
+  `).all(email, phoneForms(raw), email, email.replace(/^@/, ''));
+  const user = named.find((row) => verifyPassword(password, row.password_hash));
+  if (!user) throw fail(401, 'Those details do not match an account.');
   res.json({ token: await createSession(user.id), user: publicUser(user) });
 });
 
 app.post('/api/auth/logout', requireUser, async (req, res) => {
   await db.prepare('DELETE FROM sessions WHERE token = ?').run(tokenFrom(req));
+  res.json({ ok: true });
+});
+
+// The token is 24 random bytes, so there is nothing to gain by guessing at these two.
+app.post('/api/auth/reset/check', async (req, res) => {
+  res.json(await readPasswordReset(req.body.token));
+});
+
+app.post('/api/auth/reset', async (req, res) => {
+  const { userId, token } = await usePasswordReset(req.body.token, req.body.password);
+  res.json({ token, user: publicUser(await freshUser(userId)) });
+});
+
+app.post('/api/me/password', requireUser, async (req, res) => {
+  limit(`password:${req.user.id}`, 10);
+  await changePassword(req.user, tokenFrom(req), req.body);
   res.json({ ok: true });
 });
 
@@ -637,7 +660,7 @@ app.post('/api/admin/members/walkin', requireStaff, async (req, res) => {
   const digits = phone.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 15) throw fail(400, 'Enter a real phone number.');
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'Enter a valid email or leave it blank.');
-  if (await db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) {
+  if (await userByPhone(phone)) {
     throw fail(409, 'A customer with that phone number already exists. Search for their member ID instead.');
   }
   if (email && await db.prepare('SELECT 1 FROM users WHERE lower(email) = ?').get(email)) {
@@ -669,7 +692,7 @@ app.post('/api/admin/walkin', requireStaff, async (req, res) => {
   if (name.length < 2) throw fail(400, 'Enter the guest name.');
   const digits = phone.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 15) throw fail(400, 'Enter a real phone number.');
-  let member = await db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
+  let member = await userByPhone(phone);
   let temporaryPassword = null;
   if (!member) {
     temporaryPassword = `Walk-${nid('pw').slice(-8)}`;
@@ -693,7 +716,7 @@ app.post('/api/admin/walkin', requireStaff, async (req, res) => {
     promo_code: req.body.promo_code,
     monthly_hour: req.body.monthly_hour,
     channel: 'lounge'
-  });
+  }, { running: true });
   // Phone bookings are held as Confirmed; a guest standing at the counter can be
   // checked in in the same step.
   const settled = req.body.check_in === false || req.body.check_in === 'later'
@@ -768,7 +791,6 @@ app.post('/api/admin/cafe/restock-all', requireStaff, async (req, res) => {
 app.post('/api/admin/scan', requireStaff, async (req, res) => {
   const raw = clean(req.body.query, 80);
   const query = raw.toLowerCase();
-  const phone = normPhone(raw);
   const ticketBooking = await db.prepare(`
     SELECT * FROM bookings
     WHERE lower(booking_reference) = ? AND status IN ('Confirmed', 'Checked-in')
@@ -777,9 +799,10 @@ app.post('/api/admin/scan', requireStaff, async (req, res) => {
     ? await db.prepare('SELECT * FROM users WHERE id = ?').get(ticketBooking.user_id)
     : await db.prepare(`
       SELECT * FROM users
-      WHERE lower(member_id) = ? OR phone = ?
-    `).get(query, phone);
-  if (!member) throw fail(404, 'No member matches that pass.');
+      WHERE lower(member_id) = ? OR phone = ANY(?) OR lower(email) = ? OR lower(username) = ?
+      ORDER BY (lower(member_id) = ?) DESC, (phone = ANY(?)) IS TRUE DESC, row_seq LIMIT 1
+    `).get(query, phoneForms(raw), query, query.replace(/^@/, ''), query, phoneForms(raw));
+  if (!member) throw fail(404, 'No member matches that.');
   const today = todayISO();
   const reservation = ticketBooking || await db.prepare(`
     SELECT * FROM bookings
@@ -901,6 +924,10 @@ app.get('/api/admin/export.xlsx', requireStaff, async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+});
+
+app.post('/api/admin/members/:id/password-reset', requireStaff, async (req, res) => {
+  res.status(201).json(await createPasswordReset(req.params.id, req.user.id));
 });
 
 app.post('/api/admin/members/:id/bonus', requireStaff, async (req, res) => {

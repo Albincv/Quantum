@@ -10,7 +10,7 @@ import { evening, HOUR, writeDial } from "@/components/evening/state";
 import { gsap, prefersReducedMotion } from "@/lib/gsap";
 import { CLOSE_HOUR, PS5_RATES, TIERS, VR_MAX_TURNS, VR_PRICE_PER_TURN, VR_TURN_MINUTES } from "@/lib/data";
 import { formatEnd12, formatTimeRange12, inr } from "@/lib/format";
-import { clockLabel, hourLabel, HOURS, hourStates, useMinute, useOpenTonight, type HourState } from "./use-open-tonight";
+import { clockLabel, hourLabel, HOURS, hourStates, tonightIsOver, useMinute, useOpenTonight, type HourState } from "./use-open-tonight";
 
 const TOP_DISCOUNT = Math.max(...TIERS.map((t) => t.discount));
 const LENGTHS = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -264,7 +264,7 @@ export function Plan() {
                 ) : (
                   <>
                     <span className="font-heading text-[clamp(1.25rem,5.2vw,1.625rem)] leading-tight font-light tracking-[-0.03em] text-fg [font-stretch:118%]">
-                      {!loaded ? "Tonight" : offline ? "Any day" : freeCount === 0 ? "Full tonight" : "Pick a start"}
+                      {!loaded ? "Tonight" : offline ? "Any day" : freeCount === 0 ? (tonightIsOver(states) ? "Done for tonight" : "Full tonight") : "Pick a start"}
                     </span>
                     <span className="mt-2 text-[0.8125rem] text-fg-muted">
                       {!loaded

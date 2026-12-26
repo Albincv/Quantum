@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { apiFetch, type OpenTonightResponse } from "@/lib/api";
-import { CLOSE_HOUR, OPEN_HOUR } from "@/lib/data";
+import { CLOSE_HOUR, OPEN_HOUR, START_GRACE_MINUTES } from "@/lib/data";
 import { formatTime12 } from "@/lib/format";
+import { useMinute, useStartTick, venueMinutes } from "@/lib/clock";
+
+export { useMinute };
 
 /** The start hours, 16:00 to 23:00. */
 export const HOURS = Array.from({ length: CLOSE_HOUR - OPEN_HOUR }, (_, i) => OPEN_HOUR + i);
@@ -25,50 +28,43 @@ function load() {
 }
 
 /**
- * GET /api/open-tonight: one-hour PS5 start times still free today.
- * `loaded` turns true once the request settles, whether it worked or not.
+ * GET /api/open-tonight: one-hour PS5 start times still free today, asked for
+ * again each time an hour stops being one. `loaded` turns true once the first
+ * request settles, whether it worked or not.
  */
 export function useOpenTonight() {
   const [tonight, setTonight] = useState<OpenTonightResponse | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const tick = useStartTick();
 
   useEffect(() => {
+    if (tick === null) return;
     let active = true;
     load().then((res) => {
       if (!active) return;
-      setTonight(res);
+      // Asking again and failing leaves the times that were there.
+      setTonight((prev) => res ?? prev);
       setLoaded(true);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [tick]);
 
   return { tonight, loaded };
-}
-
-/** The current minute, on the client only (null while rendering on the server). */
-export function useMinute() {
-  return useSyncExternalStore(
-    (notify) => {
-      const id = window.setInterval(notify, 30_000);
-      return () => window.clearInterval(id);
-    },
-    () => Math.floor(Date.now() / 60_000),
-    () => null,
-  );
 }
 
 /** Each start hour's state tonight, from the live times and the clock. */
 export function hourStates(tonight: OpenTonightResponse | null, loaded: boolean, minute: number | null) {
   const free = new Set(tonight?.slots ?? []);
-  const now = minute === null ? null : new Date(minute * 60_000);
-  const hourNow = now ? now.getHours() + now.getMinutes() / 60 : null;
+  const now = minute === null ? null : venueMinutes(minute);
   return HOURS.map((h): HourState => {
     if (!loaded) return "loading";
     if (!tonight) return "unknown";
-    if (free.has(clockLabel(h))) return "free";
-    if (hourNow !== null && h + 1 <= hourNow) return "past";
-    return "taken";
+    if (now !== null && now >= h * 60 + START_GRACE_MINUTES) return "past";
+    return free.has(clockLabel(h)) ? "free" : "taken";
   });
 }
+
+/** The last start has gone, which is not the same as being fully booked. */
+export const tonightIsOver = (states: HourState[]) => states[states.length - 1] === "past";

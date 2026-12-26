@@ -3,6 +3,7 @@
 import { LogOut, PlayCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-provider";
+import { PasswordForm } from "@/components/account/password-form";
 import { ProfileForm } from "@/components/account/profile-form";
 import { LOUNGE } from "@/lib/data";
 import { formatStampLabel12 } from "@/lib/format";
@@ -23,9 +24,14 @@ export function SettingsClient() {
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-      <Panel title="Profile">
-        <ProfileForm />
-      </Panel>
+      <div className="flex flex-col gap-4">
+        <Panel title="Profile">
+          <ProfileForm />
+        </Panel>
+        <Panel title="Password">
+          <PasswordForm />
+        </Panel>
+      </div>
 
       <div className="flex flex-col gap-4">
         <Panel title="Account">

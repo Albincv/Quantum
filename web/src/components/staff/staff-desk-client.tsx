@@ -53,6 +53,7 @@ import {
   inr,
   isoDateOffset,
 } from "@/lib/format";
+import { messageCustomer } from "@/lib/whatsapp";
 
 // The room takes walk-ins on the hour, from opening to the last start. The value sent stays "HH:MM".
 const WALK_IN_STARTS = Array.from(
@@ -121,6 +122,9 @@ type ScanResult = {
   reservation: ApiBooking | null;
   vouchers: ApiVoucher[];
 };
+
+/** A member's link to choose a new password. It is shown once: only a hash of it is kept. */
+type PasswordLink = { memberId: string; name: string; phone: string; url: string; until: string };
 
 type Confirmation = {
   title: string;
@@ -213,6 +217,7 @@ export function StaffDeskClient({ onPractice }: { onPractice: () => void }) {
   const [walkPlayers, setWalkPlayers] = useState(2);
   const [walkMins, setWalkMins] = useState(60);
   const [walkStart, setWalkStart] = useState("19:00");
+  const [passwordLink, setPasswordLink] = useState<PasswordLink | null>(null);
   const [walkResult, setWalkResult] = useState<{ name: string; password: string } | null>(null);
 
   // Promo code create
@@ -327,6 +332,27 @@ export function StaffDeskClient({ onPractice }: { onPractice: () => void }) {
     setBusyKey("scan");
     await runScan(scanQuery.trim());
     setBusyKey("");
+  }
+
+  function handlePasswordLink(member: ApiUser) {
+    return runAction(
+      "password-link",
+      async () => {
+        const res = await apiFetch<{ token: string; name: string; phone: string; expires_at: string }>(
+          `/api/admin/members/${member.id}/password-reset`,
+          { method: "POST" },
+        );
+        setPasswordLink({
+          memberId: member.id,
+          name: res.name,
+          phone: res.phone,
+          url: `${window.location.origin}/reset#${res.token}`,
+          until: formatTime12(res.expires_at.slice(11)),
+        });
+      },
+      undefined,
+      "Could not make the link.",
+    );
   }
 
   async function handleAwardBonus(e: React.FormEvent) {
@@ -532,8 +558,8 @@ export function StaffDeskClient({ onPractice }: { onPractice: () => void }) {
                   <Input
                     value={scanQuery}
                     onChange={(e) => setScanQuery(e.target.value)}
-                    placeholder="Member ID, phone or booking ref"
-                    aria-label="Member ID, phone or booking reference"
+                    placeholder="Phone, email, member ID or booking"
+                    aria-label="Phone, email, handle, member ID or booking reference"
                     required
                   />
                   <Button type="submit" className="h-11 rounded-xl" disabled={busyKey === "scan"}>
@@ -648,6 +674,54 @@ export function StaffDeskClient({ onPractice }: { onPractice: () => void }) {
                           </li>
                         ))}
                       </ul>
+                    )}
+
+                    {passwordLink?.memberId === scanResult.member.id ? (
+                      <div className="flex items-start gap-3 rounded-xl border border-violet/30 bg-violet/[0.06] p-4 text-sm">
+                        <KeyRound className="mt-0.5 size-4 shrink-0 text-violet-soft" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-fg">Password link for {passwordLink.name}</p>
+                          <p className="mt-1 text-fg-muted">
+                            Send it to {passwordLink.phone}, the number on the account, and to nobody else. It works once, until{" "}
+                            {passwordLink.until}.
+                          </p>
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            <Button
+                              nativeButton={false}
+                              size="sm"
+                              render={
+                                <a
+                                  href={messageCustomer(
+                                    passwordLink.phone,
+                                    `Quantum Galaxy: ${passwordLink.name.split(" ")[0]}, here is your private link to choose a new password. It works once, until ${passwordLink.until}.\n${passwordLink.url}\nDidn't ask for it? Ignore this message.`,
+                                  )}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                />
+                              }
+                            >
+                              <MessageCircle />
+                              Send on WhatsApp
+                            </Button>
+                            <Button variant="ghost" size="sm" onClick={() => setPasswordLink(null)}>
+                              Done
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      scanResult.member.role === "member" && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="self-start"
+                          disabled={busyKey === "password-link"}
+                          onClick={() => void handlePasswordLink(scanResult.member)}
+                        >
+                          {busyKey === "password-link" ? <Loader2 className="animate-spin" /> : <KeyRound />}
+                          Reset password
+                        </Button>
+                      )
                     )}
 
                     <form onSubmit={handleAwardBonus} className="flex flex-wrap gap-2 border-t border-hairline pt-4">
@@ -1138,7 +1212,7 @@ export function StaffDeskClient({ onPractice }: { onPractice: () => void }) {
                             size="sm"
                             render={
                               <a
-                                href={`https://wa.me/${n.phone.replace(/\D/g, "")}?text=${encodeURIComponent(n.message)}`}
+                                href={messageCustomer(n.phone, n.message)}
                                 target="_blank"
                                 rel="noreferrer"
                               />

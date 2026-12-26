@@ -33,6 +33,9 @@ export const LOUNGE = {
 
 export const OPEN_HOUR = 16;
 export const CLOSE_HOUR = 24;
+/** An hour can still be booked for this long after it starts: from a quarter
+ *  past, the next one is the first on offer. The API holds to the same rule. */
+export const START_GRACE_MINUTES = 15;
 
 export const AVATARS = [
   "knight",

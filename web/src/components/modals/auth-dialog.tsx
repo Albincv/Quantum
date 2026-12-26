@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { AtSign, ChevronDown, Loader2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { AtSign, ChevronDown, Loader2, MessageCircle } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +17,10 @@ import { useAuth } from "@/components/auth-provider";
 import { AvatarPicker } from "@/components/account/avatar-picker";
 import { useUsernameCheck } from "@/components/account/use-username-check";
 import { apiFetch, ApiError, type ApiUser } from "@/lib/api";
+import { messageLounge } from "@/lib/whatsapp";
+
+/** For the first thing in a step that replaces the one the reader was on. */
+const takeFocus = (el: HTMLElement | null) => el?.focus();
 
 export function AuthDialog() {
   const { authOpen, authTab, openAuth, closeAuth, applyAuthSession, notify } =
@@ -39,6 +43,10 @@ export function AuthDialog() {
   /** The optional extras (handle, avatar, invite code), folded away to start. */
   const [extrasOpen, setExtrasOpen] = useState(false);
 
+  /** "Forgot password?" was tapped: how to get a new one, in place of the forms. */
+  const [forgot, setForgot] = useState(false);
+  const cameBack = useRef(false);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -52,6 +60,7 @@ export function AuthDialog() {
     setPrevSyncKey(syncKey);
     setTab(authTab);
     setError("");
+    setForgot(false);
   }
 
   async function handleLogin(e: React.FormEvent) {
@@ -110,6 +119,50 @@ export function AuthDialog() {
 
   const isLogin = tab === "login";
 
+  if (forgot) {
+    const signIn = identifier.trim();
+    return (
+      <Dialog open={authOpen} onOpenChange={(open) => !open && closeAuth()}>
+        <DialogContent className="sm:max-w-[28rem]">
+          <DialogHeader>
+            <DialogTitle>Forgot your password?</DialogTitle>
+            <DialogDescription>
+              Message us on WhatsApp. We&apos;ll send a private link to the phone number on your account, and you choose a
+              new password there.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-7 flex flex-col gap-2">
+            <Button
+              nativeButton={false}
+              ref={takeFocus}
+              render={
+                <a
+                  href={messageLounge(
+                    `Hi Quantum Galaxy, I forgot my password. Please send me a link to choose a new one.${signIn ? ` I sign in with ${signIn}.` : ""}`,
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                />
+              }
+            >
+              <MessageCircle />
+              Message us on WhatsApp
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                cameBack.current = true;
+                setForgot(false);
+              }}
+            >
+              Back to sign in
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog open={authOpen} onOpenChange={(open) => !open && closeAuth()}>
       <DialogContent className="sm:max-w-[28rem]">
@@ -157,6 +210,22 @@ export function AuthDialog() {
                   autoComplete="current-password"
                 />
               </Field>
+
+              <button
+                type="button"
+                ref={(el) => {
+                  if (!el || !cameBack.current) return;
+                  cameBack.current = false;
+                  el.focus();
+                }}
+                onClick={() => {
+                  setError("");
+                  setForgot(true);
+                }}
+                className="-my-2 inline-flex h-9 items-center self-start rounded-full text-sm text-fg-muted underline-offset-4 outline-none hover:text-fg hover:underline focus-visible:ring-2 focus-visible:ring-focus"
+              >
+                Forgot password?
+              </button>
 
               <FormError message={error} />
 

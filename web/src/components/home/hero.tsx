@@ -5,7 +5,7 @@ import { ArrowDown } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { SmoothLink } from "@/components/smooth-scroll";
 import { gsap, MOTION_OK, useGSAP } from "@/lib/gsap";
-import { clockLabel, hourLabel, HOURS, hourStates, useMinute, useOpenTonight } from "./use-open-tonight";
+import { clockLabel, hourLabel, HOURS, hourStates, tonightIsOver, useMinute, useOpenTonight } from "./use-open-tonight";
 
 const step = (i: number) => ({ "--i": i }) as CSSProperties;
 
@@ -95,7 +95,9 @@ export function Hero() {
                 <span className="sr-only">, book that hour</span>
               </button>
             ) : loaded && tonight ? (
-              <p className="hero-aside text-[1rem] leading-[2.75rem] text-fg-muted">Full tonight. Tomorrow is open.</p>
+              <p className="hero-aside text-[1rem] leading-[2.75rem] text-fg-muted">
+                {tonightIsOver(states) ? "Done for tonight." : "Full tonight."} Tomorrow is open.
+              </p>
             ) : null}
           </div>
           <SmoothLink

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { cn } from "cn";
 import { useAuth } from "@/components/auth-provider";
-import { hourLabel, HOURS, hourStates, useMinute, useOpenTonight } from "./use-open-tonight";
+import { hourLabel, HOURS, hourStates, tonightIsOver, useMinute, useOpenTonight } from "./use-open-tonight";
 
 /**
  * On a phone, once the hero's own button has scrolled away, a bar along the
@@ -55,7 +55,7 @@ export function BookBar() {
     : !tonight
       ? "any day, by the hour"
       : next === undefined
-        ? "fully booked, tomorrow is open"
+        ? `${tonightIsOver(states) ? "is done" : "fully booked"}, tomorrow is open`
         : `next free from ${hourLabel(next)}`;
 
   return (

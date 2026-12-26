@@ -38,6 +38,7 @@ import {
   isoDateOffset,
 } from "@/lib/format";
 import { bonusHoursFor, priceSession, type Coupon } from "@/lib/pricing";
+import { useStartTick } from "@/lib/clock";
 
 type PromoCheck = {
   code: string;
@@ -374,11 +375,15 @@ export function BookingStudio({
     setDate((prev) => prev || chips[0]?.iso || "");
   }, []);
 
+  // Today's times are asked for again when an hour stops being one that can start.
+  const startTick = useStartTick() ?? 0;
+  const askedAt = slotVersion + (date === dates[0]?.iso ? startTick : 0);
+
   // Live availability for the chosen day and length. Results are keyed by
   // request, so a stale answer never shows as current and loading is derived.
   useEffect(() => {
     if (!date) return;
-    const key = slotKey(date, hardware, durationMinutes, slotVersion);
+    const key = slotKey(date, hardware, durationMinutes, askedAt);
     let active = true;
     const query = new URLSearchParams({ date, hardware, duration_minutes: String(durationMinutes) });
     if (movingId) query.set("moving", movingId);
@@ -403,9 +408,9 @@ export function BookingStudio({
     return () => {
       active = false;
     };
-  }, [date, hardware, durationMinutes, slotVersion, movingId]);
+  }, [date, hardware, durationMinutes, askedAt, movingId]);
 
-  const requestKey = slotKey(date, hardware, durationMinutes, slotVersion);
+  const requestKey = slotKey(date, hardware, durationMinutes, askedAt);
   const current = slotResult && slotResult.key === requestKey ? slotResult : null;
   const slotsLoading = Boolean(date) && !current;
   const slots = current?.slots ?? [];
@@ -1116,7 +1121,9 @@ export function BookingStudio({
                 </div>
               ) : slots.length === 0 ? (
                 <p className="flex min-h-12 items-center text-sm text-fg-muted">
-                  No start times fit that length on this day. Try fewer hours or another day.
+                  {date === dates[0]?.iso
+                    ? "No start times left today for that length. Try fewer hours or another day."
+                    : "No start times fit that length on this day. Try fewer hours or another day."}
                 </p>
               ) : (
                 <div role="group" aria-labelledby={ids.time} className="grid grid-cols-4 gap-2">

@@ -59,7 +59,7 @@ describe('a cup has the room while it is played', () => {
   test('its hours close for every session that would run into them, and only that day', async () => {
     assert.deepEqual(await openHours(), [16, 17, 18, 19, 20, 21, 22, 23]);
     const cup = await cupAt(`${DAY} 18:00`);
-    // Seven matches of 20 minutes and 10 to spare: 6 pm to 8:30 pm.
+    // Three hours: 6 pm to 9 pm.
     assert.deepEqual(await openHours(), [16, 17, 21, 22, 23]);
     assert.deepEqual(await openHours(DAY, 120), [16, 21, 22]);
     assert.equal((await openHours('2027-03-07')).length, 8);
@@ -69,11 +69,12 @@ describe('a cup has the room while it is played', () => {
     assert.equal((await slotAt('17:00')).cup, null);
   });
 
-  test('fewer seats hold it for less time, and VR waits as well', async () => {
-    await cupAt(`${DAY} 18:00`, { capacity: 4 });
-    assert.deepEqual(await openHours(), [16, 17, 20, 21, 22, 23]);
+  test('it is three hours for a small cup too, and VR waits as well', async () => {
+    const cup = await cupAt(`${DAY} 18:00`, { capacity: 2 });
+    assert.deepEqual(await openHours(), [16, 17, 21, 22, 23]);
+    assert.deepEqual([(await desk(cup)).room.from, (await desk(cup)).room.until], ['18:00', '21:00']);
     const vr = (await availability({ date: DAY, hardwareId: 'vr', durationMinutes: 20 })).slots.filter((slot) => !slot.open);
-    assert.deepEqual(vr.map((slot) => slot.time), ['18:00', '18:20', '18:40', '19:00']);
+    assert.deepEqual([vr.length, vr[0].time, vr.at(-1).time], [9, '18:00', '20:40']);
   });
 
   test('a cup that runs to closing, or starts before opening, holds what falls inside the evening', async () => {
@@ -81,7 +82,7 @@ describe('a cup has the room while it is played', () => {
     assert.deepEqual(await openHours(), [16, 17, 18, 19, 20, 21]);
     assert.equal((await desk(late)).room.until, '00:00');
     await cups.updateTournament(late.id, { starts_at: `${DAY} 14:30` });
-    assert.deepEqual(await openHours(), [17, 18, 19, 20, 21, 22, 23]);
+    assert.deepEqual(await openHours(), [18, 19, 20, 21, 22, 23]);
   });
 
   test('no booking or move gets in, from the site or the desk', async () => {
@@ -110,14 +111,13 @@ describe('a cup has the room while it is played', () => {
 });
 
 describe('from the draw to the final', () => {
-  test('the bracket holds only the matches it has, and gives the room back at the end', async () => {
+  test('the draw leaves the three hours as they are, and the end gives the room back', async () => {
     const cup = await cupAt(`${DAY} 18:00`);
     await enter(cup, 3);
     assert.deepEqual(await openHours(), [16, 17, 21, 22, 23]);
     await cups.generateBracket(cup.id);
-    // Two matches, so 50 minutes.
-    assert.deepEqual(await openHours(), [16, 17, 19, 20, 21, 22, 23]);
-    assert.deepEqual([(await desk(cup)).room.from, (await desk(cup)).room.until], ['18:00', '19:00']);
+    assert.deepEqual(await openHours(), [16, 17, 21, 22, 23]);
+    assert.deepEqual([(await desk(cup)).room.from, (await desk(cup)).room.until], ['18:00', '21:00']);
 
     at(`${DAY} 18:05`);
     const play = async () => {
@@ -128,14 +128,15 @@ describe('from the draw to the final', () => {
     const first = await play();
     await refreshStations();
     assert.equal((await db.prepare("SELECT status FROM stations WHERE hardware_type LIKE 'PS5%'").get()).status, 'In-Session');
-    at(`${DAY} 18:55`);
+    at(`${DAY} 20:25`);
     // Running late: the match on now and the final still need 40 minutes.
-    assert.ok(!(await openHours()).includes(19));
+    assert.deepEqual(await openHours(), [22, 23]);
     await first();
     const final = await play();
-    assert.ok(!(await openTonight()).slots.includes('19:00'), 'the final still has 20 minutes and the prize to go');
+    assert.deepEqual((await openTonight()).slots, ['21:00', '22:00', '23:00'], 'the final fits in the three hours');
+    at(`${DAY} 20:10`);
     await final();
-    assert.ok((await openHours()).includes(18), 'over: the rest of the hour can be sold');
+    assert.deepEqual(await openHours(), [20, 21, 22, 23], 'over: the hour it is can be sold');
     await refreshStations();
     assert.equal((await db.prepare("SELECT status FROM stations WHERE hardware_type LIKE 'PS5%'").get()).status, 'Available');
   });
@@ -145,20 +146,30 @@ describe('from the draw to the final', () => {
     await enter(cup, 4);
     at(`${DAY} 17:00`);
     await cups.generateBracket(cup.id);
-    assert.deepEqual(await openHours(), [19, 20, 21, 22, 23]);
+    assert.equal((await desk(cup)).room.from, '17:00');
+    assert.deepEqual(await openHours(), [20, 21, 22, 23]);
+  });
+
+  test('a cup drawn after its start keeps the hours it was given', async () => {
+    const cup = await cupAt(`${DAY} 18:00`);
+    await enter(cup, 4);
+    await book('21:00');
+    at(`${DAY} 18:25`);
+    await cups.generateBracket(cup.id);
+    assert.deepEqual((await desk(cup)).room, { from: '18:00', until: '21:00', clashes: [] });
   });
 });
 
 describe('a date only goes where the room is free', () => {
   test("a member's booking comes first, and the desk is told whose it is", async () => {
     const booking = await book('19:00', 2);
-    await refuses(cupAt(`${DAY} 18:00`), 409, new RegExp(`6 Mar from 6 pm to 8:30 pm, but ${booking.customer_name} \\(${booking.booking_reference}\\) has it from 7 pm to 9 pm`));
+    await refuses(cupAt(`${DAY} 18:00`), 409, new RegExp(`6 Mar from 6 pm to 9 pm, but ${booking.customer_name} \\(${booking.booking_reference}\\) has it from 7 pm to 9 pm`));
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM tournaments WHERE status = 'Open'").get()).n, 0, 'nothing is left half made');
 
     const cup = await cupAt('');
     await refuses(cups.updateTournament(cup.id, { starts_at: `${DAY} 18:00` }), 409, /Choose another time/);
     assert.equal((await desk(cup)).starts_at, null);
-    await cups.updateTournament(cup.id, { starts_at: `${DAY} 16:30` });
+    await cups.updateTournament(cup.id, { starts_at: `${DAY} 16:00` });
     assert.equal((await desk(cup)).room.until, '19:00');
 
     await setBookingStatus(booking.id, 'Cancelled');
@@ -166,16 +177,13 @@ describe('a date only goes where the room is free', () => {
     assert.deepEqual(await openHours(), [16, 17, 21, 22, 23]);
   });
 
-  test('two cups never share the room, and more seats have to fit too', async () => {
+  test('two cups never share the room, and a change that asks for no more of it goes through', async () => {
     const small = await cupAt(`${DAY} 18:00`, { title: 'Small Cup', capacity: 4 });
-    await refuses(cupAt(`${DAY} 19:00`), 409, /but Small Cup has it from 6 pm to 7:10 pm/);
+    await refuses(cupAt(`${DAY} 19:00`), 409, /but Small Cup has it from 6 pm to 9 pm/);
     const off = await cupAt(`${DAY} 19:00`, { enabled: false });
     await refuses(cups.updateTournament(off.id, { enabled: true }), 409, /Small Cup/);
-    await book('20:00');
-    await refuses(cups.updateTournament(small.id, { capacity: 8 }), 409, /has it from 8 pm to 9 pm/);
-    // Its name and prize don't ask for the room.
-    await cups.updateTournament(small.id, { title: 'Little Cup' });
-    assert.equal((await desk(small)).title, 'Little Cup');
+    await cups.updateTournament(small.id, { title: 'Little Cup', capacity: 8 });
+    assert.deepEqual([(await desk(small)).title, (await desk(small)).room.until], ['Little Cup', '21:00']);
   });
 
   test('a clash that is there already shows on the desk', async () => {
@@ -185,9 +193,44 @@ describe('a date only goes where the room is free', () => {
     at(`${DAY} 17:15`);
     await cups.generateBracket(cup.id);
     assert.deepEqual((await desk(cup)).room, {
-      from: '17:15', until: '19:00',
+      from: '17:15', until: '21:00',
       clashes: [{ name: booking.customer_name, reference: booking.booking_reference, from: '6 pm', until: '7 pm' }]
     });
+  });
+});
+
+describe('an hour can be booked until a quarter past', () => {
+  test('then the next hour is the first on offer, on the booking page and the home page', async () => {
+    at(`${DAY} 17:14`);
+    assert.equal((await openHours())[0], 17);
+    assert.equal((await openTonight()).slots[0], '17:00');
+    at(`${DAY} 17:15`);
+    assert.equal((await openHours())[0], 18);
+    assert.equal((await openHours(DAY, 180))[0], 18, 'a long session starts no earlier');
+    assert.equal((await openTonight()).slots[0], '18:00');
+    assert.equal((await openHours('2027-03-07'))[0], 16, 'other days are untouched');
+    at(`${DAY} 23:15`);
+    assert.deepEqual((await openTonight()).slots, []);
+  });
+
+  test('a page left open since then is refused, and so is a move', async () => {
+    const later = await book('21:00');
+    at(`${DAY} 17:14`);
+    await setBookingStatus((await book('17:00')).id, 'Cancelled');
+    at(`${DAY} 17:15`);
+    await refuses(book('17:00', 2), 409, /^5 pm has already started\. Pick a later time\.$/);
+    await refuses(rescheduleBooking(later.user_id, later.id, { booking_date: DAY, start_time: '17:00' }), 409, /5 pm has already started/);
+    assert.equal((await book('18:00')).start_time, '18:00');
+  });
+
+  test('the desk can still book the hour that is on, for a guest who walks in', async () => {
+    at(`${DAY} 17:40`);
+    const guest = await member();
+    const now = { player_count: 2, booking_date: DAY, start_time: '17:00', duration_minutes: 60 };
+    // What a request says about itself changes nothing.
+    await refuses(createBooking(guest, { ...now, channel: 'lounge', running: true }), 409, /already started/);
+    assert.equal((await createBooking(guest, now, { running: true })).start_time, '17:00');
+    await refuses(createBooking(guest, { ...now, start_time: '16:00' }, { running: true }), 400, /already ended/);
   });
 });
 

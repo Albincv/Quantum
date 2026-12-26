@@ -11,12 +11,14 @@ export function PasswordInput({
   onChange,
   autoComplete,
   minLength,
+  maxLength,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   autoComplete: string;
   minLength?: number;
+  maxLength?: number;
 }) {
   const [visible, setVisible] = useState(false);
   return (
@@ -28,6 +30,7 @@ export function PasswordInput({
         onChange={(e) => onChange(e.target.value)}
         autoComplete={autoComplete}
         minLength={minLength}
+        maxLength={maxLength}
         className="pr-11"
         required
       />

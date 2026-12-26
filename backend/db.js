@@ -2,6 +2,7 @@ const crypto = require('crypto');
 
 const { db, isUniqueViolation, exclusive, SETUP_LOCK } = require('./pg');
 const { applySchema } = require('./upgrade');
+const { whatsappNumber } = require('./phone');
 
 const ZONE = 'Asia/Kolkata';
 
@@ -438,8 +439,8 @@ async function flushQueuedNotifications(limit = 25) {
   `).all(limit);
   let sent = 0;
   for (const row of rows) {
-    const to = String(row.phone).replace(/\D/g, '');
-    if (to.length < 10) continue;
+    const to = whatsappNumber(row.phone);
+    if (to.length < 11) continue;
     try {
       const response = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
         method: 'POST',
@@ -712,46 +713,47 @@ async function roomBookingsOn(date) {
   `).all(date);
 }
 
-// Minutes a cup keeps the room beyond its matches, for changeovers and the prize.
+// How long a cup has the room for, whatever its size. The biggest takes 2 hours 20
+// minutes of matches; the rest is for changeovers and the prize.
+const CUP_HOLD_MINUTES = 3 * 60;
+// Minutes it keeps the room after its last match, if it runs longer than that.
 const CUP_SPARE_MINUTES = 10;
 
 /**
- * The hours a cup has the room on a date, or null. Before the draw it is given as
- * many matches as its seats could need. Once there is a bracket, it is the matches
- * that are really in it, and while they run late, the time those left still take.
+ * The hours a cup has the room on a date, or null: three from its start, and more
+ * only while it still has matches to play. Once it is over it holds nothing.
  * It comes in a booking's own shape, so both are checked against alike.
  */
 function cupHoldOn(cup, matches, date) {
   const slot = Number(cup.match_minutes) || 20;
   const minuteOf = (stamp) => toMinutes(stamp.slice(11));
-  let start;
-  let end;
+  const starts = cup.starts_at?.startsWith(date) ? [minuteOf(cup.starts_at)] : [];
+  let end = 0;
   if (matches.length) {
     const own = matches.filter((match) => match.status !== 'Bye' && match.scheduled_at?.startsWith(date));
     const left = own.filter((match) => match.status !== 'Completed').length;
     if (!left) return null;
-    const starts = own.map((match) => minuteOf(match.scheduled_at));
-    start = Math.min(...starts);
-    end = Math.max(...starts) + slot;
+    const times = own.map((match) => minuteOf(match.scheduled_at));
+    starts.push(...times);
+    end = Math.max(...times) + slot;
     if (date === todayISO()) end = Math.max(end, nowMinutes() + left * slot);
-  } else {
-    if (!cup.starts_at?.startsWith(date)) return null;
-    start = minuteOf(cup.starts_at);
-    end = start + (Number(cup.capacity) - 1) * slot;
+    end += CUP_SPARE_MINUTES;
   }
+  if (!starts.length) return null;
+  const start = Math.min(...starts);
   return {
     id: cup.id,
     cup: { id: cup.id, title: cup.title },
     status: cup.status,
     start_time: `${String(Math.floor(start / 60)).padStart(2, '0')}:${String(start % 60).padStart(2, '0')}`,
-    duration_hours: (end + CUP_SPARE_MINUTES - start) / 60
+    duration_hours: Math.max(CUP_HOLD_MINUTES, end - start) / 60
   };
 }
 
 /** The cups that have the room on a date. A cup that is off or finished holds nothing. */
 async function cupHoldsOn(date) {
   const rows = await db.prepare(`
-    SELECT t.id, t.title, t.status, t.starts_at, t.capacity, t.match_minutes,
+    SELECT t.id, t.title, t.status, t.starts_at, t.match_minutes,
       m.status AS match_status, m.scheduled_at
     FROM tournaments t LEFT JOIN tournament_matches m ON m.tournament_id = t.id
     WHERE t.enabled = 1 AND t.status IN ('Open', 'Closed', 'Live')
@@ -821,6 +823,18 @@ function validDurationMinutes(hardwareId, durationMinutes) {
   return false;
 }
 
+// An hour can still be booked for this long after it starts. From a quarter past, the
+// next one is the first on offer. The site has the same rule in web/src/lib/data.ts.
+const START_GRACE_MINUTES = 15;
+
+function startHasGone(date, time) {
+  const today = todayISO();
+  return date < today || (date === today && nowMinutes() >= toMinutes(time) + START_GRACE_MINUTES);
+}
+
+// A 409, so the booking page asks for the times again.
+const startGone = (time) => fail(409, `${time12(time)} has already started. Pick a later time.`);
+
 // Whole hours the room stays free once a session ends, up to closing at midnight.
 function freeHoursAfter(taken, endMinute) {
   const next = Math.min(24 * 60, ...taken.map((other) => toMinutes(other.start_time)).filter((start) => start >= endMinute));
@@ -832,22 +846,15 @@ async function availability({ date, hardwareId, durationMinutes, exceptBookingId
   const minutes = Number(durationMinutes);
   if (!validDurationMinutes(hardwareId, minutes)) throw fail(400, 'Choose a valid session length.');
   if (!validISODate(date)) throw fail(400, 'Choose a valid date.');
-  const today = todayISO();
   const stations = await bookableStations(hardwareId);
   // A booking being moved doesn't stand in its own way.
   const taken = (await roomTakenOn(date)).filter((other) => other.id !== exceptBookingId);
-  const now = nowMinutes();
-  const slots = slotStarts(minutes, hardwareId).filter((time) => {
-    if (date < today) return false;
-    if (date === today && toMinutes(time) + minutes <= now) return false;
-    return true;
-  }).map((time) => {
+  const slots = slotStarts(minutes, hardwareId).filter((time) => !startHasGone(date, time)).map((time) => {
     const inTheWay = taken.filter((other) => overlaps(time, minutes / 60, other.start_time, other.duration_hours));
     const reserved = inTheWay.length > 0;
     // Named only when nothing but a cup is in the way.
     const cup = reserved && inTheWay.every((other) => other.cup) ? inTheWay[0].cup : null;
-    const past = date < today || (date === today && toMinutes(time) + minutes <= now);
-    const reason = reserved ? 'Reserved' : stations.length === 0 ? 'Unavailable' : past ? 'Unavailable' : 'Available';
+    const reason = reserved ? 'Reserved' : stations.length === 0 ? 'Unavailable' : 'Available';
     const open = reason === 'Available' ? 1 : 0;
     const free_after = open ? freeHoursAfter(taken, toMinutes(time) + minutes) : 0;
     return { time, open, free_after, capacity: stations.length > 0 ? 1 : 0, reason, cup };
@@ -988,7 +995,8 @@ async function bonusHours({ tier, date, start, hours, requested, exceptBookingId
 
 const sessionPoints = (hours) => Math.max(1, Math.round(hours * 10));
 
-async function quote(user, input) {
+// `running`: the desk may still book an hour that is under way, for a guest who has just walked in.
+async function quote(user, input, { running = false } = {}) {
   const priced = await priceBooking(user, input);
   const { durationMinutes } = priced;
   const date = input.booking_date;
@@ -999,6 +1007,7 @@ async function quote(user, input) {
   const start = input.start_time;
   const offered = slotStarts(durationMinutes, priced.hardware.id);
   if (!offered.includes(start)) throw fail(400, 'That time is outside the hours for this booking.');
+  if (!running && startHasGone(date, start)) throw startGone(start);
   if (date === today && toMinutes(start) + durationMinutes <= nowMinutes()) throw fail(400, 'That session has already ended.');
   const bonus = await bonusHours({ tier: priced.tier, date, start, hours: priced.duration, requested: input.bonus_hours });
   const held = priced.duration + bonus;
@@ -1012,8 +1021,8 @@ const BOOKING_CHANNELS = ['website', 'whatsapp', 'lounge'];
 // two API processes share the database, as during a deploy.
 const lockRoom = () => db.prepare('SELECT pg_advisory_xact_lock(72240001)').get();
 
-async function createBooking(user, input) {
-  const priced = await quote(user, input);
+async function createBooking(user, input, options) {
+  const priced = await quote(user, input, options);
   const channel = BOOKING_CHANNELS.includes(input.channel) ? input.channel : 'lounge';
   let booking;
   await db.transaction(async () => {
@@ -1263,9 +1272,7 @@ async function rescheduleBooking(userId, bookingId, input = {}) {
   if (!slotStarts(durationMinutes, booking.hardware_id).includes(start)) {
     throw fail(400, 'That time is outside the hours for this booking.');
   }
-  if (date === today && toMinutes(start) + durationMinutes <= nowMinutes()) {
-    throw fail(400, 'That session has already ended.');
-  }
+  if (startHasGone(date, start)) throw startGone(start);
   if (date === booking.booking_date && start === booking.start_time) {
     throw fail(409, 'That is already your booking time.');
   }

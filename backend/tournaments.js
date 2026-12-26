@@ -675,8 +675,8 @@ async function updateTournament(tournamentId, input = {}) {
     throw fail(409, 'Its start date has passed. Choose a new date, or remove the date.');
   }
   const held = holdOf(tournament, await tournamentMatches(tournament.id));
-  // Only a change that asks for more of the room is checked, so a name or a prize can always be put right.
-  const asksForRoom = moved || (cup.enabled && !Number(tournament.enabled)) || cup.capacity > Number(tournament.capacity);
+  // Only a change that asks for the room is checked, so a name or a prize can always be put right.
+  const asksForRoom = moved || (cup.enabled && !Number(tournament.enabled));
   await db.transaction(async () => {
     await lockRoom();
     await db.prepare(`
@@ -767,7 +767,6 @@ async function generateBracket(tournamentId) {
   if (approved.some((registration) => !isComplete(tournament, registration))) throw fail(409, 'One of the teams still needs its second player.');
   const size = bracketSize(approved.length);
   const totalRounds = Math.round(Math.log2(size));
-  const held = holdOf(tournament, []);
   await db.transaction(async () => {
     const insert = db.prepare(`
       INSERT INTO tournament_matches (id, tournament_id, round_no, round_label, match_no, status, station)
@@ -801,8 +800,6 @@ async function generateBracket(tournamentId) {
     await queueFrom(tournament, tournament.starts_at > slot ? tournament.starts_at : slot);
     await refreshCup(tournament.id);
   });
-  // With fewer entries than seats the cup is shorter than it was given room for.
-  await offerFreedHours(held);
   return { ok: true, matches: (await tournamentMatches(tournament.id)).filter((match) => match.status !== 'Bye').length };
 }
 
