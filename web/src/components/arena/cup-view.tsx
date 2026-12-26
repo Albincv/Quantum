@@ -8,7 +8,7 @@ import { UserAvatar } from "@/components/account/user-avatar";
 import type { TournamentDetail } from "@/lib/api";
 import { CupStage } from "./cup-stage";
 import { StoryDialog } from "./story-dialog";
-import { boutName, boutsOf, liveBout, nameOf, toShow, type Bout, type Show, type Side } from "./stage/show";
+import { boutName, liveBout, matchesOf, nameOf, toShow, type Bout, type Show, type Side } from "./stage/show";
 import { boutStory, storiesOf, type Story } from "./stage/story";
 
 /** Large type that shrinks to hold its longest line (`--n` letters), or on a
@@ -150,7 +150,7 @@ export function CupView({
   const open = show.phase === "open";
   const countdown = cup.countdown && ["Open", "Closed"].includes(cup.status) ? stampTime(cup.starts_at) : null;
   const word = show.teams ? "team" : "player";
-  const matches = boutsOf(show).filter((bout) => bout.state !== "bye");
+  const matches = matchesOf(show).filter((bout) => bout.state !== "bye");
 
   const shareButton = (
     <button

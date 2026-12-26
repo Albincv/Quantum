@@ -76,7 +76,6 @@ export function practiceCup(setup: PracticeSetup, step: PracticeStep): Tournamen
     username: names[i * per],
     avatar: avatars[(i * per) % avatars.length],
     partner: setup.teams ? { username: names[i * per + 1], avatar: avatars[(i * per + 1) % avatars.length] } : null,
-    seed: step.drawn ? i + 1 : null,
     checked_in: step.drawn,
     status: "Approved",
   }));
@@ -157,6 +156,7 @@ export function practiceCup(setup: PracticeSetup, step: PracticeStep): Tournamen
     waitlist: [],
     pending_count: 0,
     checked_in_count: step.drawn ? players.length : 0,
+    third_place: null,
     bracket: {
       rounds: rounds.map((matches, i) => {
         const own = matches.filter((m) => m.status !== "Bye");

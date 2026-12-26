@@ -750,12 +750,12 @@ function cupHoldOn(cup, matches, date) {
   };
 }
 
-/** The cups that have the room on a date. A cup that is off or finished holds nothing. */
+/** The cups that have the room on a date. A cup that is off or finished holds nothing, and a bracket that is still a draft adds nothing to its date. */
 async function cupHoldsOn(date) {
   const rows = await db.prepare(`
     SELECT t.id, t.title, t.status, t.starts_at, t.match_minutes,
       m.status AS match_status, m.scheduled_at
-    FROM tournaments t LEFT JOIN tournament_matches m ON m.tournament_id = t.id
+    FROM tournaments t LEFT JOIN tournament_matches m ON m.tournament_id = t.id AND t.draft = 0
     WHERE t.enabled = 1 AND t.status IN ('Open', 'Closed', 'Live')
     ORDER BY t.sort_order, t.row_seq
   `).all();

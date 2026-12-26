@@ -241,7 +241,6 @@ export type CupPlayer = { username: string; avatar: string };
 export type TournamentPlayer = CupPlayer & {
   id: string;
   partner: CupPlayer | null;
-  seed: number | null;
 };
 
 /** What every cup shows, in a list or on its own page. */
@@ -318,6 +317,8 @@ export type TournamentDetail = TournamentFacts & {
       state: "done" | "current" | "upcoming";
     }>;
   };
+  /** The match for third place, in a cup that has one. It stands beside the bracket. */
+  third_place?: TournamentMatch | null;
   now_playing: TournamentMatch | null;
   up_next: TournamentMatch | null;
   champion: (CupPlayer & { partner: CupPlayer | null }) | null;
@@ -325,7 +326,6 @@ export type TournamentDetail = TournamentFacts & {
     registration: {
       id: string;
       status: string;
-      seed: number | null;
       /** You; team_checked_in is everyone on your side. */
       checked_in: boolean;
       team_checked_in: boolean;

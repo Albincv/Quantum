@@ -392,17 +392,11 @@ export function ArenaClient() {
                         ? "You were marked absent for this cup."
                         : cup.status === "Completed"
                           ? "This cup is over."
-                          : [
-                            entered.seed ? `Seed ${entered.seed}` : null,
-                            entered.team_checked_in
-                              ? "Checked in"
-                              : entered.checked_in
-                                ? "You're checked in. Your partner isn't yet"
-                                : you?.check_in_note || (you?.can_check_in ? "Check in when you arrive" : null),
-                          ]
-                            .filter(Boolean)
-                            .map((line) => String(line).replace(/\.$/, ""))
-                            .join(". ") || "You're in"}
+                          : entered.team_checked_in
+                            ? "Checked in"
+                            : entered.checked_in
+                              ? "You're checked in. Your partner isn't yet"
+                              : (you?.check_in_note || (you?.can_check_in ? "Check in when you arrive" : "You're in")).replace(/\.$/, "")}
               </p>
             )}
             {you?.journey?.champion ? (
@@ -410,7 +404,7 @@ export function ArenaClient() {
                 <Trophy className="size-4" /> {teams ? "Champions" : "Champion"}
               </p>
             ) : you?.journey?.ended && you.journey.reached ? (
-              <p className="text-sm text-fg-muted">Out in the {you.journey.reached.toLowerCase()}.</p>
+              <p className="text-sm text-fg-muted">{you.journey.reached === "Third place" ? "Third place." : `Out in the ${you.journey.reached.toLowerCase()}.`}</p>
             ) : null}
             {you?.next_match && (
               <div className="rounded-xl border border-lamp/25 bg-lamp/[0.06] p-3.5">

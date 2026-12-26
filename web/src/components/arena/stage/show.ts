@@ -1,4 +1,4 @@
-import type { TournamentDetail, TournamentPlayer } from "@/lib/api";
+import type { TournamentDetail, TournamentMatch, TournamentPlayer } from "@/lib/api";
 import { formatStampLabel12, formatTime12, inr } from "@/lib/format";
 
 /*
@@ -44,6 +44,8 @@ export type Show = {
   size: number;
   levels: number;
   rounds: { label: string; bouts: Bout[] }[];
+  /** The match for third place, where there is one. It is no part of the bracket itself. */
+  third: Bout | null;
   champion: Side | null;
   /** The round being played, or the next to be. */
   current: string;
@@ -64,25 +66,23 @@ const toSide = (player: TournamentPlayer & { status?: string }, absent = false):
 export function toShow(cup: TournamentDetail): Show {
   const absent = new Set(cup.players.filter((p) => p.status === "NoShow").map((p) => p.id));
   const side = (p: TournamentPlayer | null) => (p ? toSide(p, absent.has(p.id)) : null);
+  const toBout = (m: TournamentMatch, round: number, no: number): Bout => ({
+    id: m.id,
+    round,
+    no,
+    label: m.round_label,
+    a: side(m.player1),
+    b: side(m.player2),
+    winner: m.winner_registration_id,
+    scoreA: m.score1,
+    scoreB: m.score2,
+    state: m.status === "Bye" ? "bye" : m.status === "Completed" ? "done" : m.status === "Live" ? "live" : m.player1 && m.player2 ? "ready" : "wait",
+    walkover: m.walkover,
+    time: m.scheduled_at ? formatTime12(m.scheduled_at.split(" ")[1]) : "",
+  });
   const rounds = cup.bracket.rounds.map((round, r) => ({
     label: round.label,
-    bouts: [...round.matches]
-      .sort((one, two) => one.match_no - two.match_no)
-      .map((m, i): Bout => ({
-        id: m.id,
-        round: r,
-        no: i,
-        label: m.round_label,
-        a: side(m.player1),
-        b: side(m.player2),
-        winner: m.winner_registration_id,
-        scoreA: m.score1,
-        scoreB: m.score2,
-        state:
-          m.status === "Bye" ? "bye" : m.status === "Completed" ? "done" : m.status === "Live" ? "live" : m.player1 && m.player2 ? "ready" : "wait",
-        walkover: m.walkover,
-        time: m.scheduled_at ? formatTime12(m.scheduled_at.split(" ")[1]) : "",
-      })),
+    bouts: [...round.matches].sort((one, two) => one.match_no - two.match_no).map((m, i) => toBout(m, r, i)),
   }));
   const drawn = rounds.length > 0;
   const final = rounds.at(-1)?.bouts[0];
@@ -99,6 +99,7 @@ export function toShow(cup: TournamentDetail): Show {
     size: drawn ? 2 ** rounds.length : 0,
     levels: rounds.length,
     rounds,
+    third: cup.third_place ? toBout(cup.third_place, rounds.length - 1, 1) : null,
     champion: (final && [final.a, final.b].find((s) => s && s.id === final.winner)) || null,
     current: over ? "" : (cup.current_round ?? ""),
     when: cup.starts_at ? formatStampLabel12(cup.starts_at) : "Date to follow",
@@ -109,9 +110,15 @@ export function toShow(cup: TournamentDetail): Show {
   };
 }
 
+/** The matches of the bracket: the ones with a place on the stage. */
 export const boutsOf = (show: Show) => show.rounds.flatMap((round) => round.bouts);
-export const liveBout = (show: Show) => boutsOf(show).find((bout) => bout.state === "live") ?? null;
-export const boutById = (show: Show, id: string) => boutsOf(show).find((bout) => bout.id === id) ?? null;
+/** Every match of the cup in playing order, the one for third place before the final. */
+export function matchesOf(show: Show): Bout[] {
+  const bouts = boutsOf(show);
+  return show.third ? [...bouts.slice(0, -1), show.third, ...bouts.slice(-1)] : bouts;
+}
+export const liveBout = (show: Show) => matchesOf(show).find((bout) => bout.state === "live") ?? null;
+export const nextBout = (show: Show) => matchesOf(show).find((bout) => bout.state === "ready") ?? null;
 /** "ann", or "ann & ben" for a team; with "@" where it is the site's own page. */
 export const nameOf = (side: Side | null | undefined, at = "") => (side ? side.names.map((n) => at + n).join(" & ") : "To be decided");
 
@@ -178,17 +185,24 @@ export function pathOf(show: Show, id: string): string {
   if (!side) return "";
   const name = nameOf(side, "@");
   if (!show.size) return `${name} ${side.names.length > 1 ? "have" : "has"} a seat.`;
-  const own = boutsOf(show).filter((b) => b.a?.id === id || b.b?.id === id);
+  const own = matchesOf(show).filter((b) => b.a?.id === id || b.b?.id === id);
   const other = (b: Bout) => nameOf(b.a?.id === id ? b.b : b.a, "@");
   const said: string[] = [];
   for (const b of own) {
     if (b.state === "bye") said.push("went straight through the first round");
-    else if (b.state === "done") said.push(b.winner === id ? `beat ${other(b)}${b.walkover ? " by walkover" : ` ${scoreLine(b)}`}` : `lost to ${other(b)}${b.walkover ? "" : ` ${scoreLine(b)}`}`);
+    else if (b.state === "done") {
+      const line = b.winner === id ? `beat ${other(b)}${b.walkover ? " by walkover" : ` ${scoreLine(b)}`}` : `lost to ${other(b)}${b.walkover ? "" : ` ${scoreLine(b)}`}`;
+      said.push(b === show.third ? `${line} for third place` : line);
+    }
   }
   const line = said.length ? `${name} ${said.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "";
   if (show.champion?.id === id) return `${line || name} ${side.names.length > 1 ? "Champions" : "Champion"}.`;
   const next = own.find((b) => ["ready", "live", "wait"].includes(b.state));
   if (!next) return line || `${name} is out.`;
+  if (next === show.third) {
+    const when = next.time ? ` at ${next.time}` : "";
+    return `${line} ${next.state === "live" ? `On now for third place, against ${other(next)}.` : next.state === "ready" ? `Next, ${other(next)} for third place${when}.` : `Next, the match for third place${when}.`}`;
+  }
   const wins = show.levels - next.round;
   const ahead =
     next.state === "live"
@@ -231,10 +245,11 @@ export function newsOf(show: Show): string {
   const live = liveBout(show);
   if (live) return `On now: ${nameOf(live.a, "@")} against ${nameOf(live.b, "@")}, ${boutName(live.label).toLowerCase()}.`;
   if (show.phase === "done" && show.champion) return `${nameOf(show.champion, "@")} won the cup.`;
-  const next = boutsOf(show).find((bout) => bout.state === "ready");
+  const next = nextBout(show);
   if (next) return `Next: ${nameOf(next.a, "@")} against ${nameOf(next.b, "@")}${next.time ? ` at ${next.time}` : ""}.`;
   const left = Math.max(0, show.seats - show.sides.length);
   const word = show.teams ? "team" : "player";
+  if (show.phase === "open" && left && !show.taking) return `${show.sides.length} ${word}${show.sides.length === 1 ? "" : "s"} in. The draw is next.`;
   if (show.phase === "open") return left ? `${show.sides.length} of ${show.seats} ${word}s in. ${left} ${left === 1 ? "place" : "places"} left.` : `All ${show.seats} ${word}s are in. The draw is next.`;
   return "";
 }

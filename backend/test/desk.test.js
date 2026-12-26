@@ -87,9 +87,20 @@ test('a cup runs over the API, from the switch to the result', async () => {
   }
   assert.equal((await call(`/admin${cup}/bracket`, { body: {} })).data.matches, 1);
   const [match] = (await desk()).matches;
+  // A draft until the desk shows it.
+  assert.deepEqual((await call(cup)).data.tournament.bracket.rounds, []);
+  assert.equal((await call(`/admin${cup}/bracket`, { token: players[0].token, body: { action: 'show' } })).status, 403);
+  assert.equal((await call(`/admin${cup}/bracket`, { body: { action: 'deal' } })).status, 400);
+  const swap = { action: 'swap', one: match.player1_registration_id, two: match.player2_registration_id };
+  assert.equal((await call(`/admin${cup}/bracket`, { body: swap })).status, 200);
+  assert.equal((await desk()).matches[0].player1_name, match.player2_name);
+  assert.equal((await call(`/admin${cup}/bracket`, { body: { action: 'late', minutes: 10 } })).data.matches, 1);
+  assert.equal((await call(`/admin${cup}/bracket`, { body: { action: 'show' } })).status, 200);
+  assert.equal((await call(cup)).data.tournament.bracket.rounds.length, 1);
   await call(`/admin${cup}/matches/${match.id}`, { body: { action: 'start' } });
   // The desk's form sends the score alone; the higher one wins.
-  await call(`/admin${cup}/matches/${match.id}`, { body: { action: 'result', score1: 0, score2: 1 } });
+  const cai = (await desk()).matches[0].player1_name.includes('@cai') ? 1 : 2;
+  await call(`/admin${cup}/matches/${match.id}`, { body: { action: 'result', score1: cai === 1 ? 1 : 0, score2: cai === 1 ? 0 : 1 } });
   const done = (await call(cup)).data.tournament;
   assert.equal(done.status, 'Completed');
   assert.equal(done.champion.username, 'cai');

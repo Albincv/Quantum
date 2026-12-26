@@ -33,7 +33,8 @@ const ADDED = {
     team_size: number(1),
     enabled: number(1),
     countdown: number(1),
-    champion_partner_id: USER
+    champion_partner_id: USER,
+    draft: number(0)
   },
   tournament_registrations: {
     partner_user_id: USER,

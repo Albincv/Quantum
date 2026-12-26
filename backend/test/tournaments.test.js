@@ -1,5 +1,6 @@
 const { test, describe, beforeEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { db, addMember } = require('./setup');
 const cups = require('../tournaments');
 
@@ -38,6 +39,18 @@ const refuses = async (work, status, words) => assert.rejects(work, (error) => {
   assert.match(error.message, words);
   return true;
 });
+
+/** Draws the bracket in the order the entries came, and puts it on the site. */
+async function draw(cupId) {
+  const same = mock.method(crypto, 'randomInt', (max) => max - 1);
+  try {
+    const drawn = await cups.drawBracket(cupId);
+    await cups.showBracket(cupId);
+    return drawn;
+  } finally {
+    same.mock.restore();
+  }
+}
 
 /** Fills a cup with approved entries: players, or teams of two. */
 async function fill(cup, count) {
@@ -119,7 +132,7 @@ describe('the switch and the date', () => {
     assert.equal(await listed(cup), undefined);
     assert.equal((await desk(cup)).status_label, 'Off');
     await refuses(async () => await cups.joinTournament((await member()).id, cup.id), 409, /closed/);
-    await refuses(async () => await cups.generateBracket(cup.id), 409, /Switch the cup on/);
+    await refuses(async () => await draw(cup.id), 409, /Switch the cup on/);
     await cups.updateTournament(cup.id, { enabled: true });
     assert.equal((await listed(cup)).entries, 2);
   });
@@ -152,11 +165,11 @@ describe('the switch and the date', () => {
     const sooner = await cupFor('EA FC 26', { starts_at: '2027-01-09 19:00' });
     const over = await cupFor('UFC 5');
     await fill(over, 2);
-    await cups.generateBracket(over.id);
+    await draw(over.id);
     await play(over);
     assert.deepEqual((await cups.listTournaments(null)).map((cup) => cup.id), [sooner.id, later.id, undated.id, over.id]);
     await fill(undated, 2);
-    await cups.generateBracket(undated.id);
+    await draw(undated.id);
     await cups.startMatch(undated.id, (await ready(undated)).id);
     assert.equal((await cups.listTournaments(null))[0].id, undated.id);
   });
@@ -344,7 +357,7 @@ describe('the bracket', () => {
       for (let count = 2; count <= 8; count += 1) {
         const cup = await cupFor(game, { capacity: 8, starts_at: '2027-01-09 19:00' });
         const sides = await fill(cup, count);
-        assert.equal((await cups.generateBracket(cup.id)).matches, count - 1);
+        assert.equal((await draw(cup.id)).matches, count - 1);
         const slots = (await desk(cup)).matches.filter((match) => match.status === 'Scheduled').map((match) => match.scheduled_at);
         assert.equal(slots[0], '2027-01-09 19:00');
         assert.equal(new Set(slots).size, count - 1);
@@ -356,7 +369,7 @@ describe('the bracket', () => {
         assert.equal(played, count - 1);
         const done = await view(cup);
         assert.equal(done.status, 'Completed');
-        // The top seed always won here.
+        // The first of the two always won here.
         assert.equal(done.champion.username, sides[0][0].username);
         assert.equal(done.champion.partner?.username, sides[0][1]?.username);
         const results = await db.prepare('SELECT * FROM tournament_results WHERE tournament_id = ?').all(cup.id);
@@ -373,28 +386,28 @@ describe('the bracket', () => {
   test('needs two approved entries, and closes entry for good', async () => {
     const cup = await cupFor('Mortal Kombat 1');
     await fill(cup, 1);
-    await refuses(async () => await cups.generateBracket(cup.id), 400, /at least two/);
+    await refuses(async () => await draw(cup.id), 400, /at least two/);
     await fill(cup, 1);
     const late = await member();
     await cups.joinTournament(late.id, cup.id);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     assert.equal((await entry(cup, late)).status, 'Waitlist');
-    await refuses(async () => await cups.generateBracket(cup.id), 409, /already set/);
+    await refuses(async () => await draw(cup.id), 409, /already drawn/);
     await refuses(async () => await cups.setTournamentStatus(cup.id, 'Open'), 409, /bracket is set/);
     await refuses(async () => await cups.joinTournament((await member()).id, cup.id), 409, /closed/);
     await refuses(async () => await cups.approveRegistration(cup.id, (await entry(cup, late)).id, true), 409, /bracket is set/);
-    await refuses(async () => await cups.withdrawRegistration(late.id, cup.id), 409, /bracket is set/);
+    await refuses(async () => await cups.withdrawRegistration(late.id, cup.id), 409, /settled for the draw/);
   });
 
   test('without a date the queue starts now, and moving the date moves the queue', async () => {
     at('2027-01-02 18:03');
     const undated = await cupFor('Mortal Kombat 1');
     await fill(undated, 4);
-    await cups.generateBracket(undated.id);
+    await draw(undated.id);
     assert.deepEqual((await desk(undated)).matches.map((match) => match.scheduled_at.slice(11)), ['18:05', '18:25', '18:45']);
     const dated = await cupFor('Mortal Kombat 1', { starts_at: '2027-01-09 19:00' });
     await fill(dated, 4);
-    await cups.generateBracket(dated.id);
+    await draw(dated.id);
     await cups.updateTournament(dated.id, { starts_at: '2027-01-10 23:30' });
     assert.deepEqual((await desk(dated)).matches.map((match) => match.scheduled_at), ['2027-01-10 23:30', '2027-01-10 23:50', '2027-01-11 00:10']);
   });
@@ -404,7 +417,7 @@ describe('the bracket', () => {
     const two = await cupFor('WWE 2K26');
     for (const cup of [one, two]) {
       await fill(cup, 2);
-      await cups.generateBracket(cup.id);
+      await draw(cup.id);
     }
     await cups.startMatch(one.id, (await ready(one)).id);
     await refuses(async () => await cups.startMatch(two.id, (await ready(two)).id), 409, /already running/);
@@ -416,7 +429,7 @@ describe('the bracket', () => {
   test('a result needs two different whole scores', async () => {
     const cup = await cupFor('Mortal Kombat 1');
     await fill(cup, 2);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     const match = await ready(cup);
     await refuses(async () => await cups.recordResult(cup.id, match.id, { score1: 1, score2: 1 }), 400, /level/);
     for (const scores of [{}, { score1: '', score2: 2 }, { score1: -1, score2: 2 }, { score1: 1.5, score2: 2 }]) {
@@ -430,7 +443,7 @@ describe('the bracket', () => {
   test('a wrong result can be taken back until the winner plays on', async () => {
     const cup = await cupFor('Mortal Kombat 1');
     const sides = await fill(cup, 4);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     const [first, second, last] = (await desk(cup)).matches;
     await play(cup, first, [2, 0]);
     await cups.undoResult(cup.id, first.id);
@@ -463,12 +476,12 @@ describe('the bracket', () => {
   test('an absent side gives their opponent a walkover, now or once there is one', async () => {
     const cup = await cupFor('WWE 2K26', { capacity: 4 });
     const [[a], , , [d]] = await fill(cup, 4);
-    await cups.generateBracket(cup.id);
-    // 1 meets 4: seed 4 is not here, so seed 1 is in the final.
+    await draw(cup.id);
+    // The first meets the fourth, who is not here: the first is in the final.
     await cups.declareNoShow(cup.id, (await entry(cup, d)).id);
     assert.equal((await desk(cup)).matches[0].walkover, true);
     assert.equal((await desk(cup)).matches[2].player1_registration_id, (await entry(cup, a)).id);
-    // Then seed 1 leaves before the other semi is played: its winner takes the cup.
+    // Then the first leaves before the other semi is played: its winner takes the cup.
     await cups.declareNoShow(cup.id, (await entry(cup, a)).id);
     assert.equal((await view(cup)).status, 'Live');
     await play(cup);
@@ -480,7 +493,7 @@ describe('the bracket', () => {
   test('someone out of the cup cannot be marked absent, or replaced', async () => {
     const cup = await cupFor('Mortal Kombat 1');
     const [, , , [d]] = await fill(cup, 4);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     await play(cup);
     await refuses(async () => await cups.declareNoShow(cup.id, (await entry(cup, d)).id), 409, /already out/);
     await refuses(async () => await cups.replaceWithWaitlist(cup.id, (await entry(cup, d)).id), 409, /already played/);
@@ -493,11 +506,11 @@ describe('the bracket', () => {
     await cups.joinTournament(solo.id, cup.id);
     await cups.joinTournament(e.id, cup.id, { partner: f.username });
     await cups.answerInvitation(f.id, cup.id, (await entry(cup, e)).id, true);
-    await cups.generateBracket(cup.id);
-    // Seed 1 had a pass to the final; the replacement takes over that place.
+    await draw(cup.id);
+    // The first had a pass to the final; the replacement takes over that place.
     await cups.replaceWithWaitlist(cup.id, (await entry(cup, a)).id);
     assert.equal((await entry(cup, e)).status, 'Approved');
-    assert.equal((await entry(cup, e)).seed, 1);
+    assert.equal((await desk(cup)).matches[2].player1_registration_id, (await entry(cup, e)).id);
     await refuses(async () => await cups.replaceWithWaitlist(cup.id, (await entry(cup, e)).id), 409, /ready to play/);
     while (await ready(cup)) await play(cup);
     assert.equal((await view(cup)).champion.username, e.username);
@@ -514,7 +527,7 @@ describe('the bracket', () => {
     for (let round = 0; round < 60; round += 1) {
       const cup = await cupFor(round % 2 ? 'EA FC 26' : 'Mortal Kombat 1', { capacity: 8 });
       await fill(cup, 2 + random(7));
-      await cups.generateBracket(cup.id);
+      await draw(cup.id);
       let steps = 0;
       while ((await view(cup)).status !== 'Completed') {
         steps += 1;
@@ -535,6 +548,332 @@ describe('the bracket', () => {
         SELECT MAX(n) AS most FROM (SELECT COUNT(*) AS n FROM loyalty_transactions WHERE type = 'tournament' GROUP BY user_id) AS paid
       `).get()).most;
       assert.equal(paid, 1);
+    }
+  });
+});
+
+/** A cup with its bracket drawn: a draft, or on the site with \`shown\`. */
+async function drawn(count, { game = 'Mortal Kombat 1', shown = false, ...extra } = {}) {
+  const cup = await cupFor(game, { starts_at: '2027-01-09 18:00', ...extra });
+  const sides = await fill(cup, count);
+  if (shown) await draw(cup.id);
+  else await cups.drawBracket(cup.id);
+  return { cup, sides };
+}
+const firstRound = async (cup) => (await desk(cup)).matches.filter((match) => Number(match.round_no) === 1);
+const pairs = async (cup) => (await firstRound(cup)).map((match) => [match.player1_name, match.player2_name].sort().join(' v ')).sort();
+const seatsOf = async (cup) => (await firstRound(cup)).flatMap((match) => [match.player1_registration_id, match.player2_registration_id]);
+const times = async (cup) => (await desk(cup)).matches.filter((match) => match.status !== 'Bye').map((match) => match.scheduled_at.slice(11));
+
+describe('the draft', () => {
+  test('only the desk sees it, and entries are settled meanwhile', async () => {
+    const cup = await cupFor('Mortal Kombat 1', { starts_at: '2027-01-09 18:00' });
+    const [[a]] = await fill(cup, 4);
+    const late = await member();
+    await cups.joinTournament(late.id, cup.id);
+    const before = await view(cup, a);
+    await cups.drawBracket(cup.id);
+    const during = await view(cup, a);
+    assert.deepEqual([during.bracket.rounds, during.up_next, during.current_round, during.third_place], [[], null, null, null]);
+    assert.deepEqual([during.status_label, during.pending_count, during.players.length], ['Registration closed', 1, 4]);
+    assert.deepEqual(during.players, before.players);
+    assert.deepEqual([during.you.next_match, during.you.can_withdraw, during.you.registration.status], [null, false, 'Approved']);
+    assert.equal(JSON.stringify(during).includes('draft'), false);
+    assert.deepEqual([(await listed(cup)).current_round, (await listed(cup)).approved, (await listed(cup)).status_label], [null, 4, 'Registration closed']);
+    const at = await desk(cup);
+    assert.deepEqual([at.draft, at.can_arrange, at.status_label, at.matches.length], [true, true, 'Draft bracket', 3]);
+
+    await refuses(async () => await cups.withdrawRegistration(a.id, cup.id), 409, /settled for the draw/);
+    await refuses(async () => await cups.approveRegistration(cup.id, (await entry(cup, late)).id, true), 409, /Go back to the entries/);
+    await refuses(async () => await cups.startMatch(cup.id, at.matches[0].id), 409, /still a draft/);
+    await refuses(async () => await cups.recordResult(cup.id, at.matches[0].id, { score1: 1, score2: 0 }), 409, /still a draft/);
+    await refuses(async () => await cups.declareNoShow(cup.id, (await entry(cup, a)).id), 409, /still a draft/);
+    await refuses(async () => await cups.replaceWithWaitlist(cup.id, (await entry(cup, a)).id), 409, /still a draft/);
+
+    await cups.showBracket(cup.id);
+    const after = await view(cup, a);
+    assert.equal(after.bracket.rounds.length, 2);
+    assert.ok(after.you.next_match);
+    assert.equal((await entry(cup, late)).status, 'Waitlist');
+    await refuses(async () => await cups.showBracket(cup.id), 409, /already/);
+  });
+
+  test('the draw is random, and so is who goes straight through', async () => {
+    const seen = new Set();
+    const free = new Set();
+    const { cup, sides } = await drawn(5);
+    for (let i = 0; i < 40; i += 1) {
+      seen.add((await pairs(cup)).join());
+      for (const match of await firstRound(cup)) if (match.status === 'Bye') free.add(match.winner_registration_id);
+      await cups.shuffleBracket(cup.id);
+    }
+    assert.ok(seen.size > 5, `only ${seen.size} different draws`);
+    assert.equal(free.size, sides.length);
+  });
+
+  test('shuffle always changes who meets whom, and keeps everyone, the times and the free passes', async () => {
+    for (let count = 3; count <= 8; count += 1) {
+      const { cup } = await drawn(count);
+      const clock = await times(cup);
+      for (let i = 0; i < 6; i += 1) {
+        const [before, seats] = [await pairs(cup), await seatsOf(cup)];
+        await cups.shuffleBracket(cup.id);
+        assert.notDeepEqual(await pairs(cup), before);
+        const now = await seatsOf(cup);
+        assert.deepEqual([...now].filter(Boolean).sort(), [...seats].filter(Boolean).sort());
+        assert.deepEqual(now.map(Boolean), seats.map(Boolean));
+        assert.deepEqual(await times(cup), clock);
+      }
+      await cups.showBracket(cup.id);
+      while (await ready(cup)) await play(cup);
+      assert.equal((await view(cup)).status, 'Completed');
+    }
+    const { cup: two } = await drawn(2);
+    await refuses(async () => await cups.shuffleBracket(two.id), 409, /only one match/);
+  });
+
+  test('two can trade places, a free pass included, until a match begins', async () => {
+    const { cup } = await drawn(5);
+    const seats = await seatsOf(cup);
+    const alone = (await firstRound(cup)).find((match) => match.status === 'Bye');
+    const [pass, plays1] = [alone.winner_registration_id, (await firstRound(cup)).find((match) => match.status !== 'Bye').player1_registration_id];
+    await cups.swapEntries(cup.id, pass, plays1);
+    assert.deepEqual(await seatsOf(cup), seats.map((id) => (id === pass ? plays1 : id === plays1 ? pass : id)));
+    assert.equal((await firstRound(cup)).find((match) => match.id === alone.id).winner_registration_id, plays1);
+    const second = (await desk(cup)).matches.filter((match) => Number(match.round_no) === 2).flatMap((match) => [match.player1_registration_id, match.player2_registration_id]);
+    assert.ok(second.includes(plays1) && !second.includes(pass));
+
+    // On the site too, but there it can't be shuffled.
+    await cups.showBracket(cup.id);
+    await cups.swapEntries(cup.id, pass, plays1);
+    assert.deepEqual(await seatsOf(cup), seats);
+    await refuses(async () => await cups.shuffleBracket(cup.id), 409, /off the site/);
+    for (const [one, two] of [[pass, pass], [pass, 'nobody'], ['', ''], [pass, null]]) {
+      await refuses(async () => await cups.swapEntries(cup.id, one, two), 400, /two entries/);
+    }
+    const match = await ready(cup);
+    await cups.startMatch(cup.id, match.id);
+    for (const change of [() => cups.swapEntries(cup.id, pass, plays1), () => cups.hideBracket(cup.id)]) await refuses(change, 409, /places are fixed/);
+    // Started by mistake: back to waiting, and the places are free again.
+    await cups.stopMatch(cup.id, match.id);
+    assert.equal((await desk(cup)).status, 'Closed');
+    await cups.swapEntries(cup.id, pass, plays1);
+    await refuses(async () => await cups.stopMatch(cup.id, match.id), 409, /not being played/);
+  });
+
+  test('off the site again, and back to the entries', async () => {
+    const cup = await cupFor('Mortal Kombat 1', { starts_at: '2027-01-09 18:00', capacity: 4 });
+    const [[a]] = await fill(cup, 3);
+    const [fourth, fifth] = await members(2);
+    for (const player of [fourth, fifth]) await cups.joinTournament(player.id, cup.id);
+    assert.deepEqual([(await entry(cup, fourth)).status, (await entry(cup, fifth)).status], ['Pending', 'Waitlist']);
+    await draw(cup.id);
+    assert.equal((await entry(cup, fourth)).status, 'Waitlist');
+    await refuses(async () => await cups.clearBracket(cup.id), 409, /off the site first/);
+    await cups.hideBracket(cup.id);
+    assert.deepEqual((await view(cup, a)).bracket.rounds, []);
+    await cups.clearBracket(cup.id);
+    const back = await desk(cup);
+    assert.deepEqual([back.draft, back.bracket, back.status], [false, 0, 'Closed']);
+    assert.deepEqual([(await entry(cup, fourth)).status, (await entry(cup, fifth)).status], ['Pending', 'Waitlist'], 'as they were');
+    assert.equal((await you(cup, a)).can_withdraw, true);
+    await cups.approveRegistration(cup.id, (await entry(cup, fourth)).id, true);
+    await cups.setTournamentStatus(cup.id, 'Open');
+    await draw(cup.id);
+    assert.equal((await desk(cup)).approved, 4);
+  });
+
+  test('someone absent holds the places until they are back or replaced', async () => {
+    const { cup } = await drawn(3, { shown: true });
+    const pass = (await firstRound(cup)).find((match) => match.status === 'Bye').winner_registration_id;
+    const other = (await ready(cup)).player1_registration_id;
+    await cups.declareNoShow(cup.id, pass);
+    assert.equal((await desk(cup)).can_arrange, true, 'no match has been decided');
+    await refuses(async () => await cups.swapEntries(cup.id, pass, other), 409, /marked absent/);
+    await cups.bringBack(cup.id, pass);
+    await cups.swapEntries(cup.id, pass, other);
+    await cups.declareNoShow(cup.id, pass);
+    await refuses(async () => await cups.bringBack(cup.id, pass), 409, /Undo that result/);
+    await refuses(async () => await cups.bringBack(cup.id, other), 409, /not marked absent/);
+  });
+});
+
+describe('the clock', () => {
+  test('running late moves what is left, and nothing already played', async () => {
+    const { cup } = await drawn(4, { shown: true });
+    assert.deepEqual(await times(cup), ['18:00', '18:20', '18:40']);
+    await play(cup);
+    await cups.delayMatches(cup.id, 10);
+    assert.deepEqual(await times(cup), ['18:00', '18:30', '18:50']);
+    for (const minutes of [0, -5, 1.5, 181, NaN]) await refuses(async () => await cups.delayMatches(cup.id, minutes), 400, /between 1 and 180/);
+    await cups.scheduleQueue(cup.id, '2027-01-09 19:15');
+    assert.deepEqual(await times(cup), ['18:00', '19:15', '19:35']);
+    while (await ready(cup)) await play(cup);
+    await refuses(async () => await cups.delayMatches(cup.id, 10), 409, /no matches left/);
+  });
+
+  test('moving one match keeps its slot clear before and after', async () => {
+    const { cup } = await drawn(5);
+    assert.deepEqual(await times(cup), ['18:00', '18:20', '18:40', '19:00']);
+    const [, second, third] = (await desk(cup)).matches.filter((match) => match.status !== 'Bye');
+    await cups.setMatchTime(cup.id, second.id, '2027-01-09 18:45');
+    assert.deepEqual(await times(cup), ['18:00', '18:45', '19:05', '19:25'], 'the later ones make room');
+    await cups.setMatchTime(cup.id, second.id, '2027-01-09 18:20');
+    assert.deepEqual(await times(cup), ['18:00', '18:20', '19:05', '19:25'], 'and stay where they are when there is room');
+    await refuses(async () => await cups.setMatchTime(cup.id, third.id, '2027-01-09 18:30'), 409, /Choose 6:40 pm or later/);
+    await refuses(async () => await cups.setMatchTime(cup.id, third.id, 'soon'), 400, /valid time/);
+  });
+
+  test('a draft left lying starts at the next free moment when it is shown', async () => {
+    at('2027-01-09 17:00');
+    const { cup } = await drawn(4);
+    at('2027-01-09 18:12');
+    await cups.showBracket(cup.id);
+    assert.deepEqual(await times(cup), ['18:15', '18:35', '18:55']);
+  });
+});
+
+describe('third place', () => {
+  const thirdOf = async (cup) => (await desk(cup)).matches.find((match) => match.third_place);
+  const placed = async (cup) => Object.fromEntries((await db.prepare(`
+    SELECT u.username, r.placement, r.wins, r.losses FROM tournament_results r JOIN users u ON u.id = r.user_id WHERE r.tournament_id = ?
+  `).all(cup.id)).map((row) => [row.username, [row.placement, row.wins, row.losses]]));
+
+  test('the two who lose the semi-finals play for it, before the final', async () => {
+    const { cup, sides } = await drawn(4);
+    const [[a], [b], [c], [d]] = sides;
+    // A known draw: a meets d, b meets c, and the first side wins each match.
+    const order = [a, d, b, c];
+    for (const [i, player] of order.entries()) {
+      const [here, wanted] = [(await seatsOf(cup))[i], (await entry(cup, player)).id];
+      if (here !== wanted) await cups.swapEntries(cup.id, here, wanted);
+    }
+    await cups.setThirdPlace(cup.id, true);
+    await cups.setThirdPlace(cup.id, true);
+    assert.deepEqual((await desk(cup)).matches.map((match) => match.round_label), ['Semi Finals', 'Semi Finals', 'Third place', 'Final']);
+    assert.deepEqual(await times(cup), ['18:00', '18:20', '18:40', '19:00']);
+    await cups.shuffleBracket(cup.id);
+    for (const [i, player] of order.entries()) {
+      const [here, wanted] = [(await seatsOf(cup))[i], (await entry(cup, player)).id];
+      if (here !== wanted) await cups.swapEntries(cup.id, here, wanted);
+    }
+    await cups.showBracket(cup.id);
+    await play(cup);
+    await play(cup);
+    const third = await thirdOf(cup);
+    assert.deepEqual([third.player1_name, third.player2_name], [`@${d.username}`, `@${c.username}`]);
+    const shown = await view(cup, d);
+    assert.deepEqual(shown.bracket.rounds.map((round) => round.matches.length), [2, 1], 'it stands beside the bracket');
+    assert.equal(shown.third_place.id, third.id);
+    assert.equal(shown.up_next.id, third.id);
+    assert.deepEqual(shown.progress, { completed: 2, total: 4, percent: 50 });
+    assert.deepEqual(shown.you.journey, { ended: false, champion: false, reached: 'Semi Finals' });
+    const final = (await desk(cup)).matches.at(-1);
+    await refuses(async () => await cups.startMatch(cup.id, final.id), 409, /third-place match first/);
+    await refuses(async () => await cups.recordResult(cup.id, final.id, { score1: 1, score2: 0 }), 409, /third-place match first/);
+    await play(cup);
+    assert.equal((await view(cup)).status, 'Live');
+    assert.deepEqual((await you(cup, d)).journey, { ended: true, champion: false, reached: 'Third place' });
+    await refuses(async () => await cups.setThirdPlace(cup.id, false), 409, /has started/);
+    await play(cup);
+    assert.equal((await view(cup)).champion.username, a.username);
+    assert.deepEqual(await placed(cup), { [a.username]: [1, 2, 0], [b.username]: [2, 1, 1], [d.username]: [3, 1, 1], [c.username]: [4, 0, 2] });
+    assert.equal((await cups.memberTournamentProfile(d.id)).stats.best_placement, 3);
+  });
+
+  test('it needs two semi-finals, and can come and go until it is played', async () => {
+    for (const count of [2, 3]) {
+      const { cup } = await drawn(count, { starts_at: '' });
+      assert.equal((await desk(cup)).can_have_third, false);
+      await refuses(async () => await cups.setThirdPlace(cup.id, true), 409, /at least four/);
+    }
+    const { cup } = await drawn(6, { shown: true });
+    for (let i = 0; i < 3; i += 1) await play(cup);
+    // Switched on after the first semi-final: its loser is waiting there.
+    await cups.setThirdPlace(cup.id, true);
+    assert.ok((await thirdOf(cup)).player1_registration_id);
+    assert.equal((await thirdOf(cup)).player2_registration_id, null);
+    const clock = await times(cup);
+    await cups.setThirdPlace(cup.id, false);
+    assert.equal((await times(cup)).length, clock.length - 1);
+    await play(cup);
+    await cups.setThirdPlace(cup.id, true);
+    await play(cup, await thirdOf(cup));
+    await play(cup);
+    assert.equal((await view(cup)).status, 'Completed');
+    await refuses(async () => await cups.setThirdPlace(cup.id, false), 409, /has started/);
+  });
+
+  test('an absent loser gives it to the other, and nobody plays it if neither is here', async () => {
+    const { cup } = await drawn(4, { shown: true });
+    await cups.setThirdPlace(cup.id, true);
+    const [first, second] = await firstRound(cup);
+    await cups.declareNoShow(cup.id, first.player2_registration_id);
+    await play(cup, second, [2, 0]);
+    let third = await thirdOf(cup);
+    assert.deepEqual([third.status, third.walkover, third.winner_registration_id], ['Completed', true, second.player2_registration_id]);
+    await refuses(async () => await cups.undoResult(cup.id, third.id), 409, /semi-final they missed/);
+    // The other semi-final was wrong: its loser, and the walkover, step back.
+    await cups.undoResult(cup.id, second.id);
+    third = await thirdOf(cup);
+    assert.deepEqual([third.status, third.player2_registration_id, third.player1_registration_id], ['Scheduled', null, first.player2_registration_id]);
+    await cups.declareNoShow(cup.id, second.player1_registration_id);
+    assert.equal(await thirdOf(cup), undefined, 'neither is here');
+    await refuses(async () => await cups.setThirdPlace(cup.id, true), 409, /is here to play/);
+    await play(cup);
+    assert.equal((await view(cup)).status, 'Completed');
+  });
+
+  test('a finalist who leaves gives the cup away only once third place is played', async () => {
+    const { cup } = await drawn(4, { shown: true });
+    await cups.setThirdPlace(cup.id, true);
+    await play(cup);
+    await play(cup);
+    const final = (await desk(cup)).matches.at(-1);
+    await cups.declareNoShow(cup.id, final.player1_registration_id);
+    assert.equal((await view(cup)).status, 'Live');
+    await refuses(async () => await cups.declareNoShow(cup.id, final.player2_registration_id), 409, /absent too/);
+    await play(cup, await thirdOf(cup));
+    assert.equal((await view(cup)).status, 'Completed');
+    assert.equal((await desk(cup)).matches.at(-1).winner_registration_id, final.player2_registration_id);
+    await refuses(async () => await cups.undoResult(cup.id, (await thirdOf(cup)).id), 409, /final has been played/);
+  });
+
+  test('any mix of changes still ends with one champion and every place filled once', async () => {
+    let state = 11;
+    const random = (below) => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return Math.floor((state / 2147483648) * below);
+    };
+    for (let round = 0; round < 60; round += 1) {
+      const count = 4 + random(5);
+      const { cup } = await drawn(count, { shown: true });
+      if (random(3)) await cups.setThirdPlace(cup.id, true);
+      let steps = 0;
+      while ((await view(cup)).status !== 'Completed') {
+        steps += 1;
+        assert.ok(steps < 200, 'the cup got stuck');
+        const now = await desk(cup);
+        const undoable = now.matches.filter((match) => match.can_undo);
+        const playing = now.registrations.filter((row) => row.playing && row.status === 'Approved');
+        const away = now.registrations.filter((row) => row.playing && row.status === 'NoShow');
+        const roll = random(12);
+        // Each of these may be refused, with a reason; none may leave the cup broken.
+        const attempt = async (work) => await work().catch((error) => assert.equal(error.status, 409, error.stack));
+        if (roll === 0 && undoable.length) await cups.undoResult(cup.id, undoable[random(undoable.length)].id);
+        else if (roll <= 2 && playing.length) await attempt(() => cups.declareNoShow(cup.id, playing[random(playing.length)].id));
+        else if (roll === 3 && away.length) await attempt(() => cups.bringBack(cup.id, away[random(away.length)].id));
+        else if (roll === 4) await attempt(() => cups.setThirdPlace(cup.id, Boolean(random(2))));
+        else if (roll === 5) await attempt(() => cups.delayMatches(cup.id, 10));
+        else if (await ready(cup)) await play(cup, await ready(cup), random(2) ? [2, 1] : [0, 2]);
+      }
+      const { matches } = await desk(cup);
+      assert.equal(matches.every((match) => ['Completed', 'Bye'].includes(match.status) && match.winner_registration_id), true);
+      assert.equal(matches.filter((match) => !match.third_place && match.status !== 'Bye').length, count - 1);
+      const places = Object.values(await placed(cup)).map(([place]) => place);
+      assert.equal(places.length, count);
+      for (const place of [1, 2]) assert.equal(places.filter((value) => value === place).length, 1);
+      if (matches.some((match) => match.third_place)) for (const place of [3, 4]) assert.equal(places.filter((value) => value === place).length, 1);
     }
   });
 });

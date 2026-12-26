@@ -140,7 +140,7 @@ export const XP_PER_HOUR = 10;
 export const XP_PER_FIFTH_BOOKING = 50;
 
 /** The cup's rules, for the cup being shown: its format, its game and its fee. */
-export function cupRules(cup: { team_size: number; game: string; entry_fee: number; starts_at: string | null; match_minutes: number }) {
+export function cupRules(cup: { team_size: number; game: string; entry_fee: number; starts_at: string | null; match_minutes: number; third_place?: object | null }) {
   const teams = cup.team_size === 2;
   const football = /\bfc\s*26\b/i.test(cup.game);
   const fee = cup.entry_fee > 0;
@@ -175,7 +175,7 @@ export function cupRules(cup: { team_size: number; game: string; entry_fee: numb
       : []),
     {
       q: "How long is a match?",
-      a: `${cup.match_minutes}-minute slots on PS5-01, one match at a time. ${football ? "First to 2 goals, or the higher score when time runs out. Draws go to penalties." : "Every match has a winner, who plays on. Lose once and you're out."}`,
+      a: `${cup.match_minutes}-minute slots on PS5-01, one match at a time. ${football ? "First to 2 goals, or the higher score when time runs out. Draws go to penalties." : "Every match has a winner, who plays on. Lose once and you're out."}${cup.third_place ? " The two who lose the semi-finals play each other for third place." : ""}`,
     },
     {
       q: "What does the winner get?",

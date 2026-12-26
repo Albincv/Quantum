@@ -2,12 +2,12 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { CalendarClock, ChevronDown, Loader2, Play, Plus, Trophy } from "lucide-react";
-import { cn } from "cn";
 import { Badge, statusVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NativeSelect } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { formatEnd12, formatStampLabel12, formatTime12, inr } from "@/lib/format";
+import { BracketBoard } from "./bracket-board";
 
 /* ------------------------------------------------------------------ types */
 
@@ -33,6 +33,13 @@ export type AdminCup = {
   waitlist: number;
   /** Matches in the bracket; 0 before the draw. */
   bracket: number;
+  /** Drawn, but only the desk sees it so far. */
+  draft: boolean;
+  /** Places can still change: no match has started or been decided. */
+  can_arrange: boolean;
+  /** There are two semi-finals, and the final hasn't started. */
+  can_have_third: boolean;
+  match_minutes: number;
   registration_open: boolean;
   champion_username: string | null;
   /** The hours the room is kept for the cup, and whoever else has it then. */
@@ -43,7 +50,6 @@ export type AdminRegistration = {
   id: string;
   tournament_id: string;
   status: string;
-  seed: number | null;
   name: string;
   username: string;
   partner_name: string | null;
@@ -62,13 +68,17 @@ export type AdminRegistration = {
 export type AdminMatch = {
   id: string;
   tournament_id: string;
+  round_no: number;
   round_label: string;
   match_no: number;
+  /** For the two who lose the semi-finals; no part of the bracket itself. */
+  third_place: boolean;
   status: string;
   walkover: boolean;
   scheduled_at: string | null;
   player1_registration_id: string | null;
   player2_registration_id: string | null;
+  winner_registration_id: string | null;
   player1_name: string | null;
   player2_name: string | null;
   score1: number | null;
@@ -84,10 +94,10 @@ export type AdminTournamentsSnapshot = {
 };
 
 /** What the desk lends the panel: one place for errors, toasts and reloads. */
-type Desk = {
+export type Desk = {
   busyKey: string;
   run: (key: string, path: string, body: unknown, success: string, fallback: string) => Promise<boolean>;
-  confirm: (question: { title: string; body: string; action: string; run: () => Promise<void> }) => void;
+  confirm: (question: { title: string; body: string; action: string; good?: boolean; run: () => Promise<void> }) => void;
 };
 
 /** The games a cup is played on. The game decides the format, as it does on the server. */
@@ -344,7 +354,6 @@ function EntryRow({ cup, reg, canReplace, desk }: { cup: AdminCup; reg: AdminReg
         <p className="mt-0.5 text-xs text-fg-subtle">
           {[
             reg.partner_status === "Accepted" && reg.partner_name ? `${reg.name} & ${reg.partner_name}` : reg.name,
-            reg.seed ? `seed ${reg.seed}` : null,
             reg.checked_in ? "checked in" : reg.half_checked_in ? "one of two checked in" : null,
           ]
             .filter(Boolean)
@@ -352,6 +361,11 @@ function EntryRow({ cup, reg, canReplace, desk }: { cup: AdminCup; reg: AdminReg
         </p>
       </div>
 
+      {reg.status === "NoShow" && reg.playing && !over ? (
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act("here", `${name} is back in.`)}>
+          Here after all
+        </Button>
+      ) : null}
       {active && !over ? (
         <div className="flex flex-wrap items-center gap-1.5">
           {!drawn && !reg.complete ? (
@@ -411,7 +425,7 @@ function EntryRow({ cup, reg, canReplace, desk }: { cup: AdminCup; reg: AdminReg
               Reject
             </Button>
           ) : null}
-          {drawn && reg.playing && reg.status === "Approved" ? (
+          {drawn && !cup.draft && reg.playing && reg.status === "Approved" ? (
             <>
               {canReplace && !reg.has_played ? (
                 <Button
@@ -448,105 +462,6 @@ function EntryRow({ cup, reg, canReplace, desk }: { cup: AdminCup; reg: AdminReg
             </>
           ) : null}
         </div>
-      ) : null}
-    </li>
-  );
-}
-
-function MatchRow({ cup, match, desk }: { cup: AdminCup; match: AdminMatch; desk: Desk }) {
-  const [one, setOne] = useState("");
-  const [two, setTwo] = useState("");
-  const key = `match-${match.id}`;
-  const busy = desk.busyKey === key;
-  const act = (body: object, success: string) =>
-    desk.run(key, `/api/admin/tournaments/${cup.id}/matches/${match.id}`, body, success, "Could not change that match.");
-  const names = [match.player1_name ?? "To be decided", match.player2_name ?? "To be decided"];
-  const ready = Boolean(match.player1_registration_id && match.player2_registration_id);
-  const open = ["Scheduled", "Live"].includes(match.status);
-
-  return (
-    <li
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3",
-        match.status === "Live" ? "border-violet/50 bg-violet/[0.08]" : "border-hairline bg-white/[0.02]",
-      )}
-    >
-      <div className="min-w-0 text-sm">
-        <p className={match.player1_name || match.player2_name ? "text-fg" : "text-fg-subtle"}>
-          {names[0]} <span className="text-fg-subtle">vs</span> {names[1]}
-        </p>
-        <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fg-subtle tnum">
-          {match.round_label}, match {match.match_no}
-          {open && match.scheduled_at ? ` · ${formatTime12(match.scheduled_at.split(" ")[1])}` : ""}
-          <Badge variant={statusVariant(match.status)}>{match.walkover ? "Walkover" : match.status}</Badge>
-          {match.status === "Completed" && !match.walkover ? (
-            <span className="font-mono text-fg-muted">
-              {match.score1 ?? 0}–{match.score2 ?? 0}
-            </span>
-          ) : null}
-        </p>
-      </div>
-      {open && ready ? (
-        <form
-          className="flex flex-wrap items-center gap-1.5"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            await act({ action: "result", score1: one, score2: two }, match.round_label === "Final" ? "Result recorded. The cup has its champion." : "Result recorded. The winner goes through.");
-          }}
-        >
-          {match.status === "Scheduled" ? (
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act({ action: "start" }, "Match started.")}>
-              Start
-            </Button>
-          ) : null}
-          <Input
-            type="number"
-            min={0}
-            max={99}
-            value={one}
-            required
-            aria-label={`Score for ${names[0]}`}
-            onChange={(e) => setOne(e.target.value)}
-            className="h-9 w-14 px-1 text-center font-mono"
-          />
-          <span aria-hidden="true" className="text-fg-subtle">
-            –
-          </span>
-          <Input
-            type="number"
-            min={0}
-            max={99}
-            value={two}
-            required
-            aria-label={`Score for ${names[1]}`}
-            onChange={(e) => setTwo(e.target.value)}
-            className="h-9 w-14 px-1 text-center font-mono"
-          />
-          <Button type="submit" size="sm" disabled={busy}>
-            Record
-          </Button>
-        </form>
-      ) : match.can_undo ? (
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() =>
-            desk.confirm({
-              title: "Take this result back?",
-              body: `${names[0]} vs ${names[1]} goes back to not played, and the winner steps back a round.`,
-              action: "Undo result",
-              run: async () => {
-                if (await act({ action: "undo" }, "Result taken back.")) {
-                  setOne("");
-                  setTwo("");
-                }
-              },
-            })
-          }
-        >
-          Undo
-        </Button>
       ) : null}
     </li>
   );
@@ -630,14 +545,7 @@ function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registr
           <Button
             size="sm"
             disabled={busy || cup.approved < 2}
-            onClick={() =>
-              desk.confirm({
-                title: "Draw the bracket?",
-                body: `This locks in the ${cup.approved} approved ${kind}${unclaimed ? ` (${unclaimed} not checked in yet)` : ""} and closes entries for good.`,
-                action: "Draw bracket",
-                run: async () => void (await desk.run(key, `${path}/bracket`, {}, "Bracket drawn.", "Could not draw the bracket.")),
-              })
-            }
+            onClick={() => void desk.run(key, `${path}/bracket`, { action: "draw" }, "Drawn at random. Only you can see it so far.", "Could not draw the bracket.")}
           >
             <Trophy />
             Draw bracket
@@ -679,6 +587,8 @@ function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registr
         </div>
       ) : null}
 
+      {drawn ? <BracketBoard cup={cup} registrations={registrations} matches={matches} desk={desk} /> : null}
+
       {entries.length > 0 ? (
         <div>
           <ListTitle>{cup.team_size === 2 ? "Teams" : "Players"}</ListTitle>
@@ -686,19 +596,6 @@ function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registr
             {entries.map((reg) => (
               <EntryRow key={reg.id} cup={cup} reg={reg} canReplace={canReplace} desk={desk} />
             ))}
-          </ul>
-        </div>
-      ) : null}
-
-      {drawn ? (
-        <div>
-          <ListTitle>Matches</ListTitle>
-          <ul className="flex flex-col gap-1.5">
-            {matches
-              .filter((match) => match.status !== "Bye")
-              .map((match) => (
-                <MatchRow key={match.id} cup={cup} match={match} desk={desk} />
-              ))}
           </ul>
         </div>
       ) : null}

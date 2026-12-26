@@ -7,9 +7,13 @@
  * and a team of two in a 2v2 one (football, wrestling); the game decides which.
  *
  * The desk switches a cup on, with a start date or without one, approves the
- * entries and draws the bracket. From there the bracket advances itself, and
- * the public page only ever sees handles and avatars.
+ * entries and draws the bracket. The draw is random, and a draft at first: only
+ * the desk sees it, and can shuffle it or swap two entries, until it goes on the
+ * site. From there the bracket advances itself, and the public page only ever
+ * sees handles and avatars.
  */
+
+const crypto = require('node:crypto');
 
 const {
   db, fail, nowStamp, nid, queueNotification, time12, endTime12, computeTier, teamSizeFor,
@@ -22,6 +26,7 @@ const MAX_CAPACITY = 8;
 const MIN_CAPACITY = 2;
 const ENTRY_POINTS = 25;
 const CHECK_IN_CLOSES = 15; // minutes before the start
+const THIRD_PLACE = 'Third place';
 const ACTIVE = ['Pending', 'Approved', 'Waitlist'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -78,11 +83,12 @@ function byCup(tournamentIds, rows) {
 }
 
 // The database is a network trip away, so a page about many cups asks for their matches,
-// entries and champions once each, not once a cup.
+// entries and champions once each, not once a cup. Matches come in the order they are
+// played: round by round, and the one for third place before the final.
 async function matchesIn(tournamentIds) {
   return byCup(tournamentIds, await db.prepare(`
     SELECT * FROM tournament_matches WHERE tournament_id = ANY(?)
-    ORDER BY round_no, match_no
+    ORDER BY round_no, round_label <> '${THIRD_PLACE}', match_no
   `).all(tournamentIds));
 }
 
@@ -91,6 +97,10 @@ async function tournamentMatches(id) {
 }
 
 const isTeamCup = (tournament) => Number(tournament.team_size) === 2;
+/** Drawn, but only the desk can see it yet. */
+const isDraft = (tournament) => Boolean(Number(tournament.draft));
+/** The bracket as the site shows it: none while it is a draft. */
+const shownMatches = (tournament, matches) => (isDraft(tournament) ? [] : matches);
 const isDrawn = async (tournament) => Boolean(
   await db.prepare('SELECT 1 FROM tournament_matches WHERE tournament_id = ? LIMIT 1').get(tournament.id)
 );
@@ -121,8 +131,9 @@ function displayStatus(tournament, drawn) {
 
 /* -------------------------------------------------------------- the room */
 
-/** The day a cup has the room, and its hours that day; null when it needs none. */
-function holdOf(tournament, matches) {
+/** The day a cup has the room, and its hours that day; null when it needs none. A draft asks only for its date. */
+function holdOf(tournament, all) {
+  const matches = shownMatches(tournament, all);
   if (!Number(tournament.enabled) || tournament.status === 'Completed') return null;
   const next = matches.find((match) => !isDone(match) && match.scheduled_at);
   const date = String((matches.length ? next?.scheduled_at : tournament.starts_at) || '').slice(0, 10);
@@ -389,7 +400,7 @@ async function choosePartner(userId, tournamentId, input = {}) {
   const registration = await entryOf(tournament.id, userId);
   if (!isTeamCup(tournament)) throw fail(409, 'This cup is one against one.');
   if (!registration || !ACTIVE.includes(registration.status)) throw fail(404, 'You are not entered in this cup.');
-  if (await isDrawn(tournament)) throw fail(409, 'The bracket is set. Ask the desk to change a team.');
+  if (await isDrawn(tournament)) throw fail(409, 'Entries are settled for the draw. Ask the desk to change a team.');
   if (hasPartner(registration)) throw fail(409, 'Your team is already complete.');
   const named = String(input.partner || '').trim();
   const partner = named ? await findPartner(tournament, userId, named) : null;
@@ -453,7 +464,7 @@ async function joinTournament(userId, tournamentId, input = {}) {
       // Back in after withdrawing: a new entry, at the end of the line.
       await db.prepare(`
         UPDATE tournament_registrations
-        SET status = ?, seed = NULL, checked_in = 0, created_at = ?, approved_at = NULL, withdrawn_at = NULL,
+        SET status = ?, checked_in = 0, created_at = ?, approved_at = NULL, withdrawn_at = NULL,
           partner_user_id = NULL, partner_status = ?, partner_checked_in = 0
         WHERE id = ?
       `).run(status, nowStamp(), team ? 'Looking' : null, id);
@@ -475,7 +486,7 @@ async function withdrawRegistration(userId, tournamentId) {
   if (!registration) throw fail(404, 'You are not entered in this cup.');
   if (!ACTIVE.includes(registration.status)) throw fail(409, 'Your entry in this cup is already closed.');
   if (tournament.status === 'Completed') throw fail(409, 'This cup is already finished.');
-  if (await isDrawn(tournament)) throw fail(409, 'The bracket is set. Ask the desk to withdraw you.');
+  if (await isDrawn(tournament)) throw fail(409, 'Entries are settled for the draw. Ask the desk to withdraw you.');
   await db.transaction(async () => {
     if (registration.user_id !== userId) {
       // The second player steps out: the team keeps its place, but needs a new partner.
@@ -529,7 +540,10 @@ async function checkIn(userId, tournamentId) {
 
 async function requireUndrawn(tournament) {
   if (tournament.status === 'Completed') throw fail(409, 'This cup is already finished.');
-  if (await isDrawn(tournament)) throw fail(409, 'The bracket is set. Mark a player absent, or replace them, instead.');
+  if (!await isDrawn(tournament)) return;
+  throw fail(409, isDraft(tournament)
+    ? 'The bracket is drawn. Go back to the entries to change them.'
+    : 'The bracket is set. Mark a player absent, or replace them, instead.');
 }
 
 async function approveRegistration(tournamentId, registrationId, approve) {
@@ -729,38 +743,83 @@ function bracketSize(count) {
   return 8;
 }
 
-// Standard bracket seeding: 1 meets the lowest seed, 2 the next lowest, and
-// the top two can only meet in the final.
-function seedOrder(size) {
+// The order of places down a bracket: 1 meets the last place, 2 the one before it, so
+// when the bracket isn't full the first places are the ones with nobody to play.
+function placeOrder(size) {
   let order = [1, 2];
   while (order.length < size) {
     const next = order.length * 2;
-    order = order.flatMap((seed) => [seed, next + 1 - seed]);
+    order = order.flatMap((place) => [place, next + 1 - place]);
   }
   return order;
 }
 
+/** Every order is as likely as any other. */
+function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** Entries dealt into round one, top to bottom: null where there is nobody to play. */
+const dealt = (ids) => placeOrder(bracketSize(ids.length)).map((place) => ids[place - 1] || null);
+/** Who meets whom in round one, whichever way round it is written. */
+const pairingsOf = (places) => places.flatMap((id, i) => (i % 2 ? [] : [[id, places[i + 1]].map(String).sort().join()])).sort().join(' ');
+
+const isThirdPlace = (match) => match.round_label === THIRD_PLACE;
+const thirdPlaceOf = (matches) => matches.find(isThirdPlace) || null;
+const placesIn = (matches) => matches.filter((match) => Number(match.round_no) === 1)
+  .flatMap((match) => [match.player1_registration_id, match.player2_registration_id]);
 const totalRoundsOf = (matches) => matches.reduce((max, match) => Math.max(max, Number(match.round_no)), 0);
 const isDone = (match) => ['Completed', 'Bye'].includes(match.status);
+const hasBegun = (match) => ['Live', 'Completed'].includes(match.status);
+const finalOf = (matches) => matches.find((match) => Number(match.round_no) === totalRoundsOf(matches) && !isThirdPlace(match)) || null;
+
+const slotLength = (tournament) => Number(tournament.match_minutes || MATCH_MINUTES);
+const setTime = async (matchId, stamp) => await db.prepare('UPDATE tournament_matches SET scheduled_at = ? WHERE id = ?').run(stamp, matchId);
+const waitingIn = async (tournament) => (await tournamentMatches(tournament.id)).filter((match) => match.status === 'Scheduled');
 
 /** Gives the matches still to come their 20-minute slots, in playing order. */
 async function queueFrom(tournament, startAt) {
-  const interval = Number(tournament.match_minutes || MATCH_MINUTES);
-  const waiting = (await tournamentMatches(tournament.id)).filter((match) => match.status === 'Scheduled');
-  for (const [index, match] of waiting.entries()) {
-    await db.prepare('UPDATE tournament_matches SET scheduled_at = ? WHERE id = ?').run(addMinutes(startAt, index * interval), match.id);
-  }
+  const waiting = await waitingIn(tournament);
+  for (const [index, match] of waiting.entries()) await setTime(match.id, addMinutes(startAt, index * slotLength(tournament)));
   return waiting.length;
 }
 
-async function generateBracket(tournamentId) {
+/** Moves the matches still to come by some minutes, keeping the gaps between them. */
+async function shiftQueue(tournament, minutes) {
+  const waiting = (await waitingIn(tournament)).filter((match) => match.scheduled_at);
+  for (const match of waiting) await setTime(match.id, addMinutes(match.scheduled_at, minutes));
+  return waiting.length;
+}
+
+/** Puts entries in their places in round one, and clears what came after. Whoever has nobody to play goes on. */
+async function seatEveryone(tournament, places) {
+  const seat = db.prepare(`
+    UPDATE tournament_matches
+    SET player1_registration_id = ?, player2_registration_id = ?, winner_registration_id = ?, status = ? WHERE id = ?
+  `);
+  const matches = await tournamentMatches(tournament.id);
+  const first = matches.filter((match) => Number(match.round_no) === 1);
+  for (const match of matches) if (!first.includes(match)) await seat.run(null, null, null, 'Scheduled', match.id);
+  for (const [index, match] of first.entries()) {
+    const [one, two] = places.slice(index * 2, index * 2 + 2);
+    const alone = one && two ? null : one || two;
+    await seat.run(one, two, alone, alone ? 'Bye' : 'Scheduled', match.id);
+    if (alone) await advance(tournament, { ...match, winner_registration_id: alone });
+  }
+}
+
+/** Draws the bracket at random. It is a draft: nobody but the desk sees it yet. */
+async function drawBracket(tournamentId) {
   const tournament = await getTournament(tournamentId);
   if (tournament.status === 'Completed') throw fail(409, 'This cup is already finished.');
   if (!Number(tournament.enabled)) throw fail(409, 'Switch the cup on before drawing the bracket.');
-  if (await isDrawn(tournament)) throw fail(409, 'This bracket is already set.');
-  const approved = await db.prepare(`
-    SELECT * FROM tournament_registrations WHERE tournament_id = ? AND status = 'Approved' ORDER BY created_at, row_seq
-  `).all(tournament.id);
+  if (await isDrawn(tournament)) throw fail(409, 'This bracket is already drawn.');
+  const approved = (await registrationsOf(tournament.id)).filter((registration) => registration.status === 'Approved');
   const kind = isTeamCup(tournament) ? 'teams' : 'players';
   if (approved.length < 2) throw fail(400, `Approve at least two ${kind} before drawing the bracket.`);
   if (approved.length > Number(tournament.capacity)) throw fail(409, `There are more approved ${kind} than seats.`);
@@ -777,25 +836,8 @@ async function generateBracket(tournamentId) {
         await insert.run(nid('tmt'), tournament.id, round, roundLabel(round, totalRounds), matchNo, tournament.station || STATION);
       }
     }
-    for (const [index, registration] of approved.entries()) {
-      await db.prepare('UPDATE tournament_registrations SET seed = ? WHERE id = ?').run(index + 1, registration.id);
-    }
-    // Whoever is still waiting for a yes stands by, and can step in for someone absent.
-    await db.prepare("UPDATE tournament_registrations SET status = 'Waitlist' WHERE tournament_id = ? AND status = 'Pending'").run(tournament.id);
-    await db.prepare("UPDATE tournaments SET status = 'Closed' WHERE id = ?").run(tournament.id);
-    const order = seedOrder(size);
-    const firstRound = (await tournamentMatches(tournament.id)).filter((match) => Number(match.round_no) === 1);
-    for (const match of firstRound) {
-      const at = (Number(match.match_no) - 1) * 2;
-      const one = approved[order[at] - 1]?.id || null;
-      const two = approved[order[at + 1] - 1]?.id || null;
-      await db.prepare('UPDATE tournament_matches SET player1_registration_id = ?, player2_registration_id = ? WHERE id = ?').run(one, two, match.id);
-      if (!one || !two) {
-        // Nobody to play: straight through to the next round.
-        await db.prepare("UPDATE tournament_matches SET status = 'Bye', winner_registration_id = ? WHERE id = ?").run(one || two, match.id);
-        await advance(tournament, { ...match, winner_registration_id: one || two });
-      }
-    }
+    await db.prepare("UPDATE tournaments SET status = 'Closed', draft = 1 WHERE id = ?").run(tournament.id);
+    await seatEveryone(tournament, dealt(shuffled(approved.map((registration) => registration.id))));
     const slot = nextSlot();
     await queueFrom(tournament, tournament.starts_at > slot ? tournament.starts_at : slot);
     await refreshCup(tournament.id);
@@ -803,21 +845,147 @@ async function generateBracket(tournamentId) {
   return { ok: true, matches: (await tournamentMatches(tournament.id)).filter((match) => match.status !== 'Bye').length };
 }
 
+/** A bracket nobody has played in yet, so its places can still change. */
+async function unplayedBracket(tournamentId) {
+  const tournament = await getTournament(tournamentId);
+  const matches = await tournamentMatches(tournament.id);
+  if (!matches.length) throw fail(409, 'Draw the bracket first.');
+  if (matches.some(hasBegun)) throw fail(409, 'A match has started or been decided, so the places are fixed.');
+  const absent = (await registrationsOf(tournament.id)).find((registration) => registration.status === 'NoShow'
+    && matches.some((match) => plays(match, registration.id)));
+  if (absent) throw fail(409, `@${absent.username} is marked absent. Bring them back, or replace them, first.`);
+  return { tournament, matches };
+}
+
+/** Deals everyone again. Only a draft: players can see the other kind. */
+async function shuffleBracket(tournamentId) {
+  const { tournament, matches } = await unplayedBracket(tournamentId);
+  if (!isDraft(tournament)) throw fail(409, 'Players can see this bracket. Take it off the site before shuffling it.');
+  const before = placesIn(matches);
+  const ids = before.filter(Boolean);
+  if (ids.length < 3) throw fail(409, 'With two there is only one match to make.');
+  // Pressing Shuffle has to be seen to do something, so the same pairings don't count.
+  let places = before;
+  for (let tries = 0; tries < 50 && pairingsOf(places) === pairingsOf(before); tries += 1) places = dealt(shuffled(ids));
+  await db.transaction(async () => await seatEveryone(tournament, places));
+  return { ok: true };
+}
+
+/** Two entries trade places in round one, a free pass to the next round included. */
+async function swapEntries(tournamentId, one, two) {
+  const { tournament, matches } = await unplayedBracket(tournamentId);
+  const places = placesIn(matches);
+  if (!one || !two || one === two || !places.includes(one) || !places.includes(two)) throw fail(400, 'Choose two entries from the bracket.');
+  await db.transaction(async () => {
+    await seatEveryone(tournament, places.map((id) => (id === one ? two : id === two ? one : id)));
+  });
+  return { ok: true };
+}
+
+/** Puts the bracket on the site. */
+async function showBracket(tournamentId) {
+  const tournament = await getTournament(tournamentId);
+  const matches = await tournamentMatches(tournament.id);
+  if (!matches.length) throw fail(409, 'Draw the bracket first.');
+  if (!isDraft(tournament)) throw fail(409, 'This bracket is on the site already.');
+  if (!Number(tournament.enabled)) throw fail(409, 'Switch the cup on before showing its bracket.');
+  await db.transaction(async () => {
+    // Whoever is still waiting for a yes stands by, and can step in for someone absent.
+    await db.prepare("UPDATE tournament_registrations SET status = 'Waitlist' WHERE tournament_id = ? AND status = 'Pending'").run(tournament.id);
+    await db.prepare('UPDATE tournaments SET draft = 0 WHERE id = ?').run(tournament.id);
+    // A draft can be looked at for a while: its first match must still be ahead.
+    const first = matches.find((match) => match.status === 'Scheduled')?.scheduled_at;
+    const slot = nextSlot();
+    if (first && first < slot) await shiftQueue(tournament, Math.round((stampMs(slot) - stampMs(first)) / 60000));
+  });
+  return { ok: true };
+}
+
+/** Makes a bracket that is on the site a draft again. */
+async function hideBracket(tournamentId) {
+  const { tournament } = await unplayedBracket(tournamentId);
+  if (isDraft(tournament)) throw fail(409, 'This bracket is not on the site.');
+  await db.prepare('UPDATE tournaments SET draft = 1 WHERE id = ?').run(tournament.id);
+  return { ok: true };
+}
+
+/** Throws a draft away, so the entries can change. They stay closed until the desk opens them. */
+async function clearBracket(tournamentId) {
+  const { tournament } = await unplayedBracket(tournamentId);
+  if (!isDraft(tournament)) throw fail(409, 'Take the bracket off the site first.');
+  await db.transaction(async () => {
+    await db.prepare('DELETE FROM tournament_matches WHERE tournament_id = ?').run(tournament.id);
+    await db.prepare('UPDATE tournaments SET draft = 0, current_round = NULL WHERE id = ?').run(tournament.id);
+    // Showing it had everyone still waiting for a yes stand by. They wait for one again.
+    const entries = await registrationsOf(tournament.id);
+    const free = Math.max(0, Number(tournament.capacity) - seatedIn(entries));
+    for (const entry of entries.filter((registration) => registration.status === 'Waitlist').slice(0, free)) {
+      await db.prepare("UPDATE tournament_registrations SET status = 'Pending' WHERE id = ?").run(entry.id);
+    }
+  });
+  return { ok: true };
+}
+
+/** A match for the two who lose the semi-finals, played before the final; or none. */
+async function setThirdPlace(tournamentId, on) {
+  const tournament = await getTournament(tournamentId);
+  const matches = await tournamentMatches(tournament.id);
+  const final = finalOf(matches);
+  const third = thirdPlaceOf(matches);
+  if (!final) throw fail(409, 'Draw the bracket first.');
+  if (Boolean(third) === on) return { ok: true };
+  if (!on) {
+    if (hasBegun(third)) throw fail(409, 'The third-place match has started. Take it back first.');
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM tournament_matches WHERE id = ?').run(third.id);
+      if (final.status === 'Scheduled' && third.scheduled_at < final.scheduled_at) await setTime(final.id, third.scheduled_at);
+      await settle(tournament);
+      await refreshCup(tournament.id);
+    });
+    return { ok: true };
+  }
+  if (!canHaveThirdPlace(matches)) throw fail(409, 'A third-place match needs two semi-finals: at least four in the bracket.');
+  if (hasBegun(final)) throw fail(409, 'The final has started, so it is too late for a third-place match.');
+  const losers = semisOf(matches).map((semi) => semi.status === 'Completed' && loserOf(semi));
+  const here = (await registrationsOf(tournament.id)).filter((entry) => losers.includes(entry.id) && entry.status !== 'NoShow');
+  if (losers.every(Boolean) && !here.length) throw fail(409, 'Neither side that lost its semi-final is here to play.');
+  await db.transaction(async () => {
+    const id = nid('tmt');
+    await db.prepare(`
+      INSERT INTO tournament_matches (id, tournament_id, round_no, round_label, match_no, status, station, scheduled_at)
+      VALUES (?, ?, ?, ?, 2, 'Scheduled', ?, ?)
+    `).run(id, tournament.id, final.round_no, THIRD_PLACE, final.station || STATION, final.scheduled_at);
+    if (final.scheduled_at) await setTime(final.id, addMinutes(final.scheduled_at, slotLength(tournament)));
+    for (const semi of semisOf(matches).filter((match) => match.status === 'Completed')) await seatLoser(semi, id);
+    await settle(tournament);
+    await refreshCup(tournament.id);
+  });
+  return { ok: true };
+}
+
 /* ------------------------------------------------------------ the bracket */
 
-const nextMatchOf = (match, matches) => matches.find((entry) => (
+const nextMatchOf = (match, matches) => (isThirdPlace(match) ? null : matches.find((entry) => (
   Number(entry.round_no) === Number(match.round_no) + 1 && Number(entry.match_no) === Math.ceil(Number(match.match_no) / 2)
-)) || null;
+  && !isThirdPlace(entry)
+)) || null);
 const slotAfter = (match) => (Number(match.match_no) % 2 === 1 ? 'player1_registration_id' : 'player2_registration_id');
+const semisOf = (matches) => matches.filter((match) => totalRoundsOf(matches) > 1 && Number(match.round_no) === totalRoundsOf(matches) - 1);
+/** Both semi-finals have a loser. With three in the draw, one of them is a free pass. */
+const canHaveThirdPlace = (matches) => semisOf(matches).length === 2 && semisOf(matches).every((match) => match.status !== 'Bye');
+const loserOf = (match) => (match.player1_registration_id === match.winner_registration_id
+  ? match.player2_registration_id : match.player1_registration_id);
+/** The loser of a semi-final takes their place in the match for third. */
+const seatLoser = async (semi, thirdId) => await db.prepare(`UPDATE tournament_matches SET ${slotAfter(semi)} = ? WHERE id = ?`)
+  .run(loserOf(semi), thirdId);
 
 /** Keeps the cup's own status and round in step with its matches. */
 async function refreshCup(tournamentId) {
   const matches = await tournamentMatches(tournamentId);
   const current = matches.find((match) => !isDone(match));
   if (!current) return;
-  const begun = matches.some((match) => ['Live', 'Completed'].includes(match.status));
   await db.prepare('UPDATE tournaments SET status = ?, current_round = ? WHERE id = ?')
-    .run(begun ? 'Live' : 'Closed', current.round_label, tournamentId);
+    .run(matches.some(hasBegun) ? 'Live' : 'Closed', current.round_label, tournamentId);
 }
 
 async function finishMatch(tournament, match, winnerId, { score1 = null, score2 = null, walkover = false } = {}) {
@@ -831,20 +999,39 @@ async function finishMatch(tournament, match, winnerId, { score1 = null, score2 
   await advance(tournament, { ...match, winner_registration_id: winnerId });
 }
 
-/** The winner goes on: into the next match, or up on the wall after the last. */
+/** The winner goes on: into the next match, or up on the wall after the last. Nobody goes on from the match for third. */
 async function advance(tournament, match) {
-  const next = nextMatchOf(match, await tournamentMatches(tournament.id));
+  if (isThirdPlace(match)) return;
+  const matches = await tournamentMatches(tournament.id);
+  const next = nextMatchOf(match, matches);
   if (!next) {
     await finishTournament(tournament, match.winner_registration_id);
     return;
   }
   await db.prepare(`UPDATE tournament_matches SET ${slotAfter(match)} = ? WHERE id = ?`).run(match.winner_registration_id, next.id);
-  // Someone already marked absent may be waiting there: then it is a walkover.
-  const ready = await db.prepare('SELECT * FROM tournament_matches WHERE id = ?').get(next.id);
-  if (!ready.player1_registration_id || !ready.player2_registration_id) return;
-  const opponentId = slotAfter(match) === 'player1_registration_id' ? ready.player2_registration_id : ready.player1_registration_id;
-  if ((await getRegistration(tournament.id, opponentId)).status === 'NoShow') {
-    await finishMatch(tournament, ready, match.winner_registration_id, { walkover: true });
+  const third = thirdPlaceOf(matches);
+  if (third && next.id === finalOf(matches).id) await seatLoser(match, third.id);
+}
+
+/**
+ * Decides every match that has become a walkover: both sides known, one of them
+ * marked absent. The final waits for the match for third place, as it does when
+ * it is played. If neither of the two for third place is here, nobody plays it.
+ */
+async function settle(tournament) {
+  for (;;) {
+    const matches = await tournamentMatches(tournament.id);
+    const absent = new Set((await registrationsOf(tournament.id)).filter((entry) => entry.status === 'NoShow').map((entry) => entry.id));
+    const third = thirdPlaceOf(matches);
+    const waits = (match) => third && !isDone(third) && match.id === finalOf(matches).id;
+    const due = matches.find((match) => {
+      const sides = [match.player1_registration_id, match.player2_registration_id];
+      return match.status === 'Scheduled' && sides.every(Boolean) && sides.some((id) => absent.has(id)) && !waits(match);
+    });
+    if (!due) return;
+    const here = [due.player1_registration_id, due.player2_registration_id].find((id) => !absent.has(id));
+    if (here) await finishMatch(tournament, due, here, { walkover: true });
+    else await db.prepare('DELETE FROM tournament_matches WHERE id = ?').run(due.id);
   }
 }
 
@@ -874,6 +1061,7 @@ const championMessage = (tournament) => `Quantum Galaxy: you are the ${tournamen
 async function finishTournament(tournament, championRegistrationId) {
   const matches = await tournamentMatches(tournament.id);
   const totalRounds = totalRoundsOf(matches);
+  const third = thirdPlaceOf(matches);
   const champion = await getRegistration(tournament.id, championRegistrationId);
   const now = nowStamp();
   const save = db.prepare(`
@@ -887,12 +1075,13 @@ async function finishTournament(tournament, championRegistrationId) {
     if (!own.length) continue;
     const played = own.filter((match) => match.status === 'Completed');
     const wins = played.filter((match) => match.winner_registration_id === registration.id).length;
-    const lost = played.find((match) => match.winner_registration_id !== registration.id);
-    // Out in the final is 2nd, in the semis 3rd, in the quarters 5th.
+    const lost = played.filter((match) => match.winner_registration_id !== registration.id);
+    // Out in the final is 2nd, in the semis 3rd, in the quarters 5th; a match for third place settles 3rd and 4th.
     const placement = registration.id === champion.id ? 1
-      : lost ? 2 ** (totalRounds - Number(lost.round_no)) + 1 : bracketSize(matches.length + 1);
+      : third && plays(third, registration.id) ? (third.winner_registration_id === registration.id ? 3 : 4)
+        : lost.length ? 2 ** (totalRounds - Number(lost[0].round_no)) + 1 : 2 ** totalRounds;
     for (const userId of playersIn(registration)) {
-      await save.run(tournament.id, userId, placement, wins, lost ? 1 : 0, registration.id === champion.id ? 1 : 0, now);
+      await save.run(tournament.id, userId, placement, wins, lost.length, registration.id === champion.id ? 1 : 0, now);
       if (registration.status !== 'NoShow') await awardEntryPoints(tournament, registration, userId);
     }
   }
@@ -912,12 +1101,27 @@ async function getMatch(tournamentId, matchId) {
   return match;
 }
 
+function requireShown(tournament) {
+  if (isDraft(tournament)) throw fail(409, 'This bracket is still a draft. Show it on the site first.');
+}
+
+/** The match for third place comes before the final, which ends the cup. */
+async function requireTurn(tournament, match) {
+  const matches = await tournamentMatches(tournament.id);
+  const third = thirdPlaceOf(matches);
+  if (third && !isDone(third) && match.id === finalOf(matches).id) {
+    throw fail(409, 'Play the third-place match first, or switch it off.');
+  }
+}
+
 async function startMatch(tournamentId, matchId) {
   const tournament = await getTournament(tournamentId);
   const match = await getMatch(tournament.id, matchId);
+  requireShown(tournament);
   if (!Number(tournament.enabled)) throw fail(409, 'Switch the cup on before starting a match.');
   if (match.status !== 'Scheduled') throw fail(409, 'Only a scheduled match can start.');
   if (!match.player1_registration_id || !match.player2_registration_id) throw fail(409, 'Both sides must be known before the match starts.');
+  await requireTurn(tournament, match);
   // One PS5 for every cup, not one each.
   const busy = await db.prepare(`
     SELECT t.title FROM tournament_matches m JOIN tournaments t ON t.id = m.tournament_id
@@ -931,10 +1135,23 @@ async function startMatch(tournamentId, matchId) {
   return { ok: true };
 }
 
+/** A match started by mistake goes back to waiting. */
+async function stopMatch(tournamentId, matchId) {
+  const tournament = await getTournament(tournamentId);
+  const match = await getMatch(tournament.id, matchId);
+  if (match.status !== 'Live') throw fail(409, 'That match is not being played.');
+  await db.transaction(async () => {
+    await db.prepare("UPDATE tournament_matches SET status = 'Scheduled', started_at = NULL WHERE id = ?").run(match.id);
+    await refreshCup(tournament.id);
+  });
+  return { ok: true };
+}
+
 /** The higher score wins. With input.no_show, the named winner goes through unplayed. */
 async function recordResult(tournamentId, matchId, input = {}) {
   const tournament = await getTournament(tournamentId);
   const match = await getMatch(tournament.id, matchId);
+  requireShown(tournament);
   if (!['Scheduled', 'Live'].includes(match.status)) throw fail(409, 'That match is already finished.');
   const sides = [match.player1_registration_id, match.player2_registration_id];
   if (!sides[0] || !sides[1]) throw fail(409, 'Both sides must be known first.');
@@ -944,6 +1161,7 @@ async function recordResult(tournamentId, matchId, input = {}) {
     if (!named) throw fail(400, 'Choose which side is here.');
     return await declareNoShow(tournament.id, sides.find((id) => id !== named));
   }
+  await requireTurn(tournament, match);
   const blank = (value) => value === undefined || value === null || String(value).trim() === '';
   const score1 = Number(input.score1);
   const score2 = Number(input.score2);
@@ -956,23 +1174,50 @@ async function recordResult(tournamentId, matchId, input = {}) {
   if (named && named !== winnerId) throw fail(400, 'The winner must have the higher score.');
   await db.transaction(async () => {
     await finishMatch(tournament, match, winnerId, { score1, score2 });
+    await settle(tournament);
     await refreshCup(tournament.id);
   });
   return { ok: true };
 }
+
+/** Why a result can't be taken back, or '' when it can. */
+function undoBlocked(match, matches) {
+  if (match.status !== 'Completed') return 'Only a finished match can be undone.';
+  const third = thirdPlaceOf(matches);
+  const final = finalOf(matches);
+  if (isThirdPlace(match)) {
+    if (hasBegun(final)) return 'The final has been played. Undo it first.';
+    // Whoever missed their semi-final misses this one too: it is the semi-final that was wrong.
+    const missed = semisOf(matches).some((semi) => semi.walkover && loserOf(semi) === loserOf(match));
+    return match.walkover && missed ? 'Undo the semi-final they missed instead.' : '';
+  }
+  const next = nextMatchOf(match, matches);
+  if (next && hasBegun(next)) return 'The winner has played on. Undo the later match first.';
+  if (third && next?.id === final.id && hasBegun(third) && !third.walkover) return 'The third-place match has been played. Undo it first.';
+  return '';
+}
+
+/** A match as if nobody had played it. */
+const CLEARED = `status = 'Scheduled', winner_registration_id = NULL, score1 = NULL, score2 = NULL, walkover = 0,
+        started_at = NULL, completed_at = NULL`;
 
 /** Takes back a result entered by mistake, as long as the next match hasn't been played. */
 async function undoResult(tournamentId, matchId) {
   const tournament = await getTournament(tournamentId);
   const matches = await tournamentMatches(tournament.id);
   const match = await getMatch(tournament.id, matchId);
-  if (match.status !== 'Completed') throw fail(409, 'Only a finished match can be undone.');
+  const blocked = undoBlocked(match, matches);
+  if (blocked) throw fail(409, blocked);
   const next = nextMatchOf(match, matches);
-  if (next && ['Live', 'Completed'].includes(next.status)) throw fail(409, 'The winner has played on. Undo the later match first.');
+  const third = thirdPlaceOf(matches);
   await db.transaction(async () => {
     if (next) {
       await db.prepare(`UPDATE tournament_matches SET ${slotAfter(match)} = NULL WHERE id = ?`).run(next.id);
-    } else {
+      // The loser steps back from the match for third place, and with them any walkover there.
+      if (third && next.id === finalOf(matches).id) {
+        await db.prepare(`UPDATE tournament_matches SET ${slotAfter(match)} = NULL, ${CLEARED} WHERE id = ?`).run(third.id);
+      }
+    } else if (!isThirdPlace(match)) {
       const champions = [tournament.champion_user_id, tournament.champion_partner_id].filter(Boolean);
       for (const userId of champions) {
         await db.prepare(`
@@ -985,41 +1230,55 @@ async function undoResult(tournamentId, matchId) {
       `).run(tournament.id);
     }
     if (match.walkover) {
-      const absentId = match.player1_registration_id === match.winner_registration_id
-        ? match.player2_registration_id : match.player1_registration_id;
-      await db.prepare("UPDATE tournament_registrations SET status = 'Approved', withdrawn_at = NULL WHERE id = ? AND status = 'NoShow'").run(absentId);
+      await db.prepare("UPDATE tournament_registrations SET status = 'Approved', withdrawn_at = NULL WHERE id = ? AND status = 'NoShow'").run(loserOf(match));
     }
-    await db.prepare(`
-      UPDATE tournament_matches
-      SET status = 'Scheduled', winner_registration_id = NULL, score1 = NULL, score2 = NULL, walkover = 0,
-        started_at = NULL, completed_at = NULL
-      WHERE id = ?
-    `).run(match.id);
+    await db.prepare(`UPDATE tournament_matches SET ${CLEARED} WHERE id = ?`).run(match.id);
     await refreshCup(tournament.id);
   });
   return { ok: true };
 }
 
+/** Moves one match. Those after it move back too, where they would no longer have their slot. */
 async function setMatchTime(tournamentId, matchId, scheduledAt) {
   const tournament = await getTournament(tournamentId);
   const match = await getMatch(tournament.id, matchId);
-  if (isDone(match)) throw fail(409, 'A finished match cannot be rescheduled.');
-  if (!validStamp(scheduledAt)) throw fail(400, 'Choose a valid date and time.');
-  const interval = Number(tournament.match_minutes || MATCH_MINUTES);
-  const clash = (await db.prepare(`
-    SELECT scheduled_at FROM tournament_matches
-    WHERE station = ? AND id != ? AND scheduled_at IS NOT NULL AND status IN ('Scheduled', 'Live')
-  `).all(match.station || STATION, match.id))
-    .find((other) => Math.abs(stampMs(other.scheduled_at) - stampMs(scheduledAt)) < interval * 60000);
-  if (clash) throw fail(409, `${STATION} runs one match at a time. Leave at least ${interval} minutes between matches.`);
-  await db.prepare('UPDATE tournament_matches SET scheduled_at = ? WHERE id = ?').run(scheduledAt, match.id);
+  if (match.status !== 'Scheduled') throw fail(409, 'Only a match still to be played can move.');
+  if (!validStamp(scheduledAt)) throw fail(400, 'Choose a valid time.');
+  const length = slotLength(tournament);
+  const queue = (await tournamentMatches(tournament.id)).filter((entry) => !isDone(entry));
+  const at = queue.findIndex((entry) => entry.id === match.id);
+  const before = queue[at - 1]?.scheduled_at;
+  if (before && scheduledAt < addMinutes(before, length)) {
+    throw fail(409, `The match before it is at ${time12(before.slice(11))}, and each needs ${length} minutes. Choose ${time12(addMinutes(before, length).slice(11))} or later.`);
+  }
+  await db.transaction(async () => {
+    await setTime(match.id, scheduledAt);
+    let free = addMinutes(scheduledAt, length);
+    for (const later of queue.slice(at + 1)) {
+      if (later.scheduled_at >= free) break;
+      await setTime(later.id, free);
+      free = addMinutes(free, length);
+    }
+  });
   return { ok: true };
 }
 
+/** Starts the queue at a time: the next match then, and each one after it in its own slot. */
 async function scheduleQueue(tournamentId, startAt) {
   const tournament = await getTournament(tournamentId);
   if (!validStamp(startAt)) throw fail(400, 'Choose a valid starting time.');
-  return { ok: true, matches: await db.transaction(async () => await queueFrom(tournament, startAt)) };
+  const matches = await db.transaction(async () => await queueFrom(tournament, startAt));
+  if (!matches) throw fail(409, 'There are no matches left to move.');
+  return { ok: true, matches };
+}
+
+/** Running late: every match still to come moves back by the same minutes. */
+async function delayMatches(tournamentId, minutes) {
+  const tournament = await getTournament(tournamentId);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) throw fail(400, 'Choose between 1 and 180 minutes.');
+  const matches = await db.transaction(async () => await shiftQueue(tournament, minutes));
+  if (!matches) throw fail(409, 'There are no matches left to move.');
+  return { ok: true, matches };
 }
 
 function nextMatchFor(registrationId, matches) {
@@ -1033,23 +1292,38 @@ async function declareNoShow(tournamentId, registrationId) {
   const tournament = await getTournament(tournamentId);
   const registration = await getRegistration(tournament.id, registrationId);
   if (tournament.status === 'Completed') throw fail(409, 'This cup is already finished.');
+  requireShown(tournament);
   if (!['Approved', 'Pending'].includes(registration.status)) throw fail(409, 'Only an active entry can be marked absent.');
   const matches = await tournamentMatches(tournament.id);
   const match = nextMatchFor(registration.id, matches);
   if (matches.length && !match) throw fail(409, 'That entry is already out of the cup.');
+  const opponentId = match && [match.player1_registration_id, match.player2_registration_id].find((id) => id && id !== registration.id);
+  if (opponentId && (await getRegistration(tournament.id, opponentId)).status === 'NoShow') {
+    throw fail(409, 'The other side is marked absent too. Bring one of them back first.');
+  }
   return await db.transaction(async () => {
     await db.prepare("UPDATE tournament_registrations SET status = 'NoShow', withdrawn_at = ? WHERE id = ?").run(nowStamp(), registration.id);
     if (!match) {
       await fillSeats(tournament);
       return { ok: true, advanced_opponent: false };
     }
-    const opponentId = match.player1_registration_id === registration.id ? match.player2_registration_id : match.player1_registration_id;
-    if (opponentId) {
-      await finishMatch(tournament, match, opponentId, { walkover: true });
-      await refreshCup(tournament.id);
-    }
-    return { ok: true, advanced_opponent: Boolean(opponentId) };
+    await settle(tournament);
+    await refreshCup(tournament.id);
+    const decided = (await tournamentMatches(tournament.id)).find((entry) => entry.id === match.id);
+    return { ok: true, advanced_opponent: decided?.status === 'Completed' };
   });
+}
+
+/** Here after all, before their match was given away. After that, it is the walkover that is undone. */
+async function bringBack(tournamentId, registrationId) {
+  const tournament = await getTournament(tournamentId);
+  const registration = await getRegistration(tournament.id, registrationId);
+  if (registration.status !== 'NoShow') throw fail(409, 'That entry is not marked absent.');
+  if (tournament.status === 'Completed' || !nextMatchFor(registration.id, await tournamentMatches(tournament.id))) {
+    throw fail(409, 'Their match was given to the other side. Undo that result instead.');
+  }
+  await db.prepare("UPDATE tournament_registrations SET status = 'Approved', withdrawn_at = NULL WHERE id = ?").run(registration.id);
+  return { ok: true };
 }
 
 /** Someone from the waitlist takes the place of an entry that hasn't played yet. */
@@ -1058,6 +1332,7 @@ async function replaceWithWaitlist(tournamentId, registrationId, waitlistRegistr
   const target = await getRegistration(tournament.id, registrationId);
   const matches = await tournamentMatches(tournament.id);
   if (tournament.status === 'Completed') throw fail(409, 'This cup is already finished.');
+  requireShown(tournament);
   if (!['Approved', 'Pending', 'NoShow'].includes(target.status)) throw fail(409, 'Only an active entry can be replaced.');
   if (hasPlayed(target.id, matches)) throw fail(409, 'That entry has already played, so it cannot be replaced.');
   if (matches.length && !matches.some((match) => plays(match, target.id))) throw fail(409, 'That entry is not in the bracket.');
@@ -1071,8 +1346,7 @@ async function replaceWithWaitlist(tournamentId, registrationId, waitlistRegistr
         .run(replacement.id, tournament.id, target.id);
     }
     await db.prepare("UPDATE tournament_registrations SET status = 'NoShow', withdrawn_at = ? WHERE id = ?").run(nowStamp(), target.id);
-    await db.prepare("UPDATE tournament_registrations SET status = 'Approved', approved_at = ?, seed = ? WHERE id = ?")
-      .run(nowStamp(), target.seed || null, replacement.id);
+    await db.prepare("UPDATE tournament_registrations SET status = 'Approved', approved_at = ? WHERE id = ?").run(nowStamp(), replacement.id);
     await tell(playersIn(replacement), 'tournament_promoted', `you are in ${tournament.title}. A place opened up — check in at the desk before your first match on ${STATION}.`);
   });
   return { ok: true };
@@ -1087,8 +1361,7 @@ function publicSide(registration) {
     id: registration.id,
     username: registration.username,
     avatar: registration.avatar || 'knight',
-    partner: hasPartner(registration) ? publicPlayer(registration.partner_username, registration.partner_avatar) : null,
-    seed: registration.seed || null
+    partner: hasPartner(registration) ? publicPlayer(registration.partner_username, registration.partner_avatar) : null
   };
 }
 
@@ -1149,10 +1422,10 @@ function cupFacts(tournament, matches, seated) {
   };
 }
 
-async function viewerState(tournament, viewerId, registrations, matches, byRegistration) {
+/** `matches` are the ones the site shows. `drawn` is true of a draft too: entries are settled from then on. */
+async function viewerState(tournament, viewerId, registrations, matches, byRegistration, drawn) {
   const entry = await entryOf(tournament.id, viewerId);
   const registration = entry ? byRegistration.get(entry.id) : null;
-  const drawn = matches.length > 0;
   const open = registrationOpen(tournament, drawn);
   const full = seatedIn(registrations) >= Number(tournament.capacity);
   const active = Boolean(registration) && ACTIVE.includes(registration.status);
@@ -1177,6 +1450,8 @@ async function viewerState(tournament, viewerId, registrations, matches, byRegis
   const upcoming = nextMatchFor(registration.id, matches);
   const loss = matches.find((match) => match.status === 'Completed' && plays(match, registration.id)
     && match.winner_registration_id !== registration.id);
+  const third = thirdPlaceOf(matches);
+  const wonThird = Boolean(third) && third.winner_registration_id === registration.id;
   const isChampion = tournament.status === 'Completed'
     && [tournament.champion_user_id, tournament.champion_partner_id].includes(viewerId);
   const mine = Boolean(captain ? registration.checked_in : registration.partner_checked_in);
@@ -1187,7 +1462,6 @@ async function viewerState(tournament, viewerId, registrations, matches, byRegis
     registration: {
       id: registration.id,
       status: registration.status,
-      seed: registration.seed || null,
       checked_in: mine,
       team_checked_in: isCheckedIn(tournament, registration),
       complete: isComplete(tournament, registration),
@@ -1200,13 +1474,13 @@ async function viewerState(tournament, viewerId, registrations, matches, byRegis
         ? publicPlayer(registration.username, registration.avatar)
         : registration.partner_username ? publicPlayer(registration.partner_username, registration.partner_avatar) : null
     } : null,
-    waitlist_position: registration.status === 'Waitlist' && !drawn
+    waitlist_position: registration.status === 'Waitlist' && !matches.length
       ? waitlist.findIndex((other) => other.id === registration.id) + 1 : null,
     next_match: upcoming ? matchView(upcoming, byRegistration) : null,
     journey: {
-      ended: registration.status === 'NoShow' || Boolean(loss),
+      ended: registration.status === 'NoShow' || (Boolean(loss) && !upcoming),
       champion: isChampion,
-      reached: isChampion ? 'Champion' : loss?.round_label || null
+      reached: isChampion ? 'Champion' : wonThird ? THIRD_PLACE : loss?.round_label || null
     },
     can_choose_partner: active && captain && isTeamCup(tournament) && !settled && !drawn,
     can_check_in: !blocked && !mine,
@@ -1217,11 +1491,13 @@ async function viewerState(tournament, viewerId, registrations, matches, byRegis
 
 async function publicTournament(tournament, viewerId) {
   const registrations = await registrationsOf(tournament.id);
-  const matches = await tournamentMatches(tournament.id);
+  const all = await tournamentMatches(tournament.id);
+  const matches = shownMatches(tournament, all);
+  const third = thirdPlaceOf(matches);
   const byRegistration = new Map(registrations.map((registration) => [registration.id, registration]));
   const currentRoundNo = Number(matches.find((match) => !isDone(match))?.round_no || totalRoundsOf(matches));
   const rounds = [...new Set(matches.map((match) => Number(match.round_no)))].map((roundNo) => {
-    const own = matches.filter((match) => Number(match.round_no) === roundNo);
+    const own = matches.filter((match) => Number(match.round_no) === roundNo && !isThirdPlace(match));
     const played = own.filter((match) => match.status !== 'Bye');
     const completed = played.filter(isDone).length;
     return {
@@ -1252,10 +1528,11 @@ async function publicTournament(tournament, viewerId) {
     pending_count: registrations.filter((registration) => registration.status === 'Pending').length,
     checked_in_count: players.filter((registration) => isCheckedIn(tournament, registration)).length,
     bracket: { rounds },
+    third_place: third ? matchView(third, byRegistration) : null,
     now_playing: live ? matchView(live, byRegistration) : null,
     up_next: nextUp ? matchView(nextUp, byRegistration) : null,
     champion: champions[0] ? { ...champions[0], partner: champions[1] || null } : null,
-    you: viewerId ? await viewerState(tournament, viewerId, registrations, matches, byRegistration) : null
+    you: viewerId ? await viewerState(tournament, viewerId, registrations, matches, byRegistration, all.length > 0) : null
   };
 }
 
@@ -1274,6 +1551,7 @@ async function listTournaments(viewerId) {
   };
   const on = await db.prepare("SELECT * FROM tournaments WHERE status != 'Hidden' AND enabled = 1 ORDER BY sort_order, row_seq").all();
   const matchesByCup = await matchesIn(on.map((tournament) => tournament.id));
+  for (const tournament of on) matchesByCup.set(tournament.id, shownMatches(tournament, matchesByCup.get(tournament.id)));
   const shown = on.filter((tournament) => !datePassed(tournament, matchesByCup.get(tournament.id).length > 0)
     || nowStamp() < addMinutes(tournament.starts_at, 24 * 60));
   const ids = shown.map((tournament) => tournament.id);
@@ -1425,12 +1703,18 @@ async function adminSnapshot() {
           countdown: Boolean(Number(tournament.countdown)),
           date_passed: passed,
           status_label: tournament.status === 'Completed' ? 'Completed' : !enabled ? 'Off'
-            : passed ? 'Date passed' : displayStatus(tournament, drawn),
+            : passed ? 'Date passed' : isDraft(tournament) ? 'Draft bracket' : displayStatus(tournament, drawn),
           seated,
           approved: drawn ? entriesCount(matches, seated) : count('Approved'),
           pending: count('Pending'),
           waitlist: count('Waitlist'),
           bracket: matches.length,
+          draft: isDraft(tournament),
+          // Places can change until a match has started or been decided.
+          can_arrange: drawn && !matches.some(hasBegun),
+          third_place: Boolean(thirdPlaceOf(matches)),
+          can_have_third: canHaveThirdPlace(matches) && !hasBegun(finalOf(matches)),
+          match_minutes: slotLength(tournament),
           room: rooms.get(tournament.id) || null,
           champion_username: championsOf(tournament, champions).map((user) => user.username).join(' & ') || null
         },
@@ -1438,7 +1722,6 @@ async function adminSnapshot() {
           id: registration.id,
           tournament_id: tournament.id,
           status: registration.status,
-          seed: registration.seed,
           name: registration.name,
           username: registration.username,
           member_id: registration.member_id,
@@ -1453,7 +1736,6 @@ async function adminSnapshot() {
           has_played: hasPlayed(registration.id, matches)
         })),
         matches: matches.map((match) => {
-          const next = nextMatchOf(match, matches);
           const side = (id) => registrations.find((registration) => registration.id === id);
           const name = (registration) => (registration
             ? [registration.username, hasPartner(registration) ? registration.partner_username : null].filter(Boolean).map((part) => `@${part}`).join(' & ')
@@ -1463,7 +1745,8 @@ async function adminSnapshot() {
             walkover: Boolean(match.walkover),
             player1_name: name(side(match.player1_registration_id)),
             player2_name: name(side(match.player2_registration_id)),
-            can_undo: match.status === 'Completed' && !(next && ['Live', 'Completed'].includes(next.status))
+            third_place: isThirdPlace(match),
+            can_undo: !undoBlocked(match, matches)
           };
         })
       };
@@ -1496,13 +1779,22 @@ module.exports = {
   createTournament,
   updateTournament,
   setTournamentStatus,
-  generateBracket,
+  drawBracket,
+  shuffleBracket,
+  swapEntries,
+  showBracket,
+  hideBracket,
+  clearBracket,
+  setThirdPlace,
+  delayMatches,
   startMatch,
+  stopMatch,
   recordResult,
   undoResult,
   setMatchTime,
   scheduleQueue,
   replaceWithWaitlist,
   declareNoShow,
+  bringBack,
   adminSnapshot
 };

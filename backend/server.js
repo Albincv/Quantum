@@ -9,14 +9,16 @@ const ExcelJS = require('exceljs');
 const dbApi = require('./db');
 const { normPhone, phoneForms } = require('./phone');
 const { readPassword, createPasswordReset, readPasswordReset, usePasswordReset, changePassword } = require('./passwords');
+const { limit, note, waitFor, forget } = require('./limits');
 const { createQueue, close: closeDatabase } = require('./pg');
 const tournamentApi = require('./tournaments');
 
 const {
   listTournaments, publicTournament, memberTournamentProfile, hallOfFame, joinTournament,
   withdrawRegistration, choosePartner, answerInvitation, checkIn, approveRegistration, setPartner, deskCheckIn,
-  releaseUnclaimed, createTournament, updateTournament, setTournamentStatus, generateBracket, startMatch, recordResult,
-  undoResult, setMatchTime, scheduleQueue, replaceWithWaitlist, declareNoShow, adminSnapshot, getTournament
+  releaseUnclaimed, createTournament, updateTournament, setTournamentStatus, drawBracket, shuffleBracket,
+  swapEntries, showBracket, hideBracket, clearBracket, setThirdPlace, delayMatches, startMatch, stopMatch, recordResult,
+  undoResult, setMatchTime, scheduleQueue, replaceWithWaitlist, declareNoShow, bringBack, adminSnapshot, getTournament
 } = tournamentApi;
 
 const {
@@ -32,7 +34,10 @@ const {
 
 const app = express();
 const PORT = process.env.PORT || 4000;
-const attempts = new Map();
+// Wrong passwords an account takes before it has to wait, and sign-ups everybody
+// together may try in the same quarter of an hour.
+const WRONG_PASSWORDS = 10;
+const SIGN_UPS = 200;
 
 // One request at a time. With SQLite every query blocked the process, so a request
 // ran start to finish before the next began. Postgres queries wait on the network,
@@ -98,18 +103,6 @@ async function requireStaff(req, res, next) {
     if (req.user.role !== 'staff') return res.status(403).json({ error: 'Staff desk only.' });
     next();
   });
-}
-
-function limit(key, max = 20) {
-  const now = Date.now();
-  const row = attempts.get(key) || { n: 0, reset: now + 15 * 60 * 1000 };
-  if (now > row.reset) {
-    row.n = 0;
-    row.reset = now + 15 * 60 * 1000;
-  }
-  row.n += 1;
-  attempts.set(key, row);
-  if (row.n > max) throw fail(429, 'Too many attempts. Wait a few minutes and try again.');
 }
 
 function clean(value, max) {
@@ -219,7 +212,7 @@ app.get('/api/open-tonight', async (req, res) => {
 });
 
 app.post('/api/auth/register', async (req, res) => {
-  limit(`register:${req.ip}`);
+  limit('register', SIGN_UPS, 'A lot of people are joining right now. Try again in a few minutes.');
   const name = clean(req.body.name, 80);
   const email = clean(req.body.email, 150).toLowerCase();
   const phone = normPhone(req.body.phone);
@@ -264,7 +257,6 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
-  limit(`login:${req.ip}`);
   const raw = clean(req.body.identifier, 150);
   const email = raw.toLowerCase();
   const password = String(req.body.password || '');
@@ -273,8 +265,21 @@ app.post('/api/auth/login', async (req, res) => {
     SELECT * FROM users WHERE lower(email) = ? OR phone = ANY(?) OR lower(member_id) = ? OR lower(username) = ?
     ORDER BY row_seq LIMIT 5
   `).all(email, phoneForms(raw), email, email.replace(/^@/, ''));
-  const user = named.find((row) => verifyPassword(password, row.password_hash));
-  if (!user) throw fail(401, 'Those details do not match an account.');
+  // Only wrong passwords count, and only against the account they were tried on. A name
+  // nobody has is treated the same, so the answer never tells which names exist.
+  const triedOn = (row) => `login:${row.id}`;
+  const tried = named.length ? named.map(triedOn) : [`login:${email}`];
+  const waits = tried.map((key) => waitFor(key, WRONG_PASSWORDS));
+  if (waits.every(Boolean)) {
+    const wait = Math.min(...waits);
+    throw fail(429, `Too many wrong passwords for this account. Try again in ${wait} minute${wait === 1 ? '' : 's'}, or tap "Forgot password?".`);
+  }
+  const user = named.find((row, i) => !waits[i] && verifyPassword(password, row.password_hash));
+  if (!user) {
+    tried.forEach(note);
+    throw fail(401, 'Those details do not match an account.');
+  }
+  forget(triedOn(user));
   res.json({ token: await createSession(user.id), user: publicUser(user) });
 });
 
@@ -290,6 +295,7 @@ app.post('/api/auth/reset/check', async (req, res) => {
 
 app.post('/api/auth/reset', async (req, res) => {
   const { userId, token } = await usePasswordReset(req.body.token, req.body.password);
+  forget(`login:${userId}`);
   res.json({ token, user: publicUser(await freshUser(userId)) });
 });
 
@@ -546,7 +552,17 @@ app.post('/api/admin/tournaments/:id/status', requireStaff, async (req, res) => 
 });
 
 app.post('/api/admin/tournaments/:id/bracket', requireStaff, async (req, res) => {
-  res.json({ ok: true, ...await generateBracket(req.params.id) });
+  const { id } = req.params;
+  const action = clean(req.body.action, 20) || 'draw';
+  if (action === 'draw') return res.json(await drawBracket(id));
+  if (action === 'shuffle') return res.json(await shuffleBracket(id));
+  if (action === 'swap') return res.json(await swapEntries(id, clean(req.body.one, 40), clean(req.body.two, 40)));
+  if (action === 'show') return res.json(await showBracket(id));
+  if (action === 'hide') return res.json(await hideBracket(id));
+  if (action === 'clear') return res.json(await clearBracket(id));
+  if (action === 'third-place') return res.json(await setThirdPlace(id, req.body.on === true));
+  if (action === 'late') return res.json(await delayMatches(id, Number(req.body.minutes)));
+  throw fail(400, 'Unknown bracket action.');
 });
 
 app.post('/api/admin/tournaments/:id/schedule', requireStaff, async (req, res) => {
@@ -564,6 +580,7 @@ app.post('/api/admin/tournaments/:id/registrations/:registrationId', requireStaf
     return res.json({ ok: true, ...await replaceWithWaitlist(tournamentId, registrationId, clean(req.body.waitlist_registration_id, 40)) });
   }
   if (action === 'no-show') return res.json({ ok: true, ...await declareNoShow(tournamentId, registrationId) });
+  if (action === 'here') return res.json({ ok: true, ...await bringBack(tournamentId, registrationId) });
   if (action === 'partner') return res.json({ ok: true, ...await setPartner(tournamentId, registrationId, clean(req.body.partner, 40)) });
   if (action === 'check-in') return res.json({ ok: true, ...await deskCheckIn(tournamentId, registrationId, true) });
   if (action === 'undo-check-in') return res.json({ ok: true, ...await deskCheckIn(tournamentId, registrationId, false) });
@@ -575,6 +592,7 @@ app.post('/api/admin/tournaments/:id/matches/:matchId', requireStaff, async (req
   const tournamentId = req.params.id;
   const matchId = req.params.matchId;
   if (action === 'start') return res.json({ ok: true, ...await startMatch(tournamentId, matchId) });
+  if (action === 'stop') return res.json({ ok: true, ...await stopMatch(tournamentId, matchId) });
   if (action === 'time') {
     const scheduledAt = String(req.body.scheduled_at || '').trim().replace('T', ' ');
     return res.json({ ok: true, ...await setMatchTime(tournamentId, matchId, scheduledAt) });

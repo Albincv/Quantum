@@ -2,7 +2,7 @@ import { LOUNGE } from "@/lib/data";
 import type { Art } from "./art";
 import { easeInOut, easeOut, FG, fitted, glow, LAMP, LAMP_SOFT, land, MUTED, paintFace, paintStage, pillPath } from "./paint";
 import { planOf, type Plan } from "./plan";
-import { boutName, boutsOf, clamp01, liveBout, nameOf, scoreLine, tellOf, timelineOf, type Bout, type Show, type Side } from "./show";
+import { boutName, clamp01, liveBout, nameOf, nextBout, scoreLine, tellOf, timelineOf, type Bout, type Show, type Side } from "./show";
 import { paintTrophy } from "./trophy";
 
 /*
@@ -35,7 +35,7 @@ export function storiesOf(show: Show): Story[] {
     return [{ id: "champion", label: "Champion", kind: "champion", seconds: 8, still: 5.6 }, bracket, boutStory(show, final)];
   }
   if (live) return [{ ...boutStory(show, live) }, bracket];
-  const next = boutsOf(show).find((bout) => bout.state === "ready");
+  const next = nextBout(show);
   return next ? [bracket, { ...boutStory(show, next), label: "Next match" }] : [bracket];
 }
 
@@ -206,7 +206,7 @@ function bracketStory(ctx: CanvasRenderingContext2D, art: Art, show: Show, t: nu
   headline(ctx, art, [show.title], 306, size, t / 0.9);
   const beat = line.beats.findLast((b) => b.at <= t) ?? line.beats[0];
   const since = clamp01((t - beat.at) * 3.4);
-  const next = liveBout(show) ?? boutsOf(show).find((bout) => bout.state === "ready");
+  const next = liveBout(show) ?? nextBout(show);
   const said =
     t >= line.end && !show.champion && next
       ? `${next.state === "live" ? "On now" : "Next"}: ${nameOf(next.a)} v ${nameOf(next.b)}`

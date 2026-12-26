@@ -30,6 +30,10 @@ const openHours = async (day = DAY, minutes = 60) => (await availability({ date:
   .slots.filter((slot) => slot.open).map((slot) => Number(slot.time.slice(0, 2)));
 const slotAt = async (time, day = DAY) => (await availability({ date: day, hardwareId: 'ps5', durationMinutes: 60 }))
   .slots.find((slot) => slot.time === time);
+const draw = async (cupId) => {
+  await cups.drawBracket(cupId);
+  await cups.showBracket(cupId);
+};
 const desk = async (cup) => (await cups.adminSnapshot()).tournaments.find((row) => row.id === cup.id);
 const matchesOf = async (cup) => (await cups.adminSnapshot()).matches.filter((row) => row.tournament_id === cup.id);
 const refuses = async (work, status, words) => assert.rejects(work, (error) => {
@@ -115,7 +119,7 @@ describe('from the draw to the final', () => {
     const cup = await cupAt(`${DAY} 18:00`);
     await enter(cup, 3);
     assert.deepEqual(await openHours(), [16, 17, 21, 22, 23]);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     assert.deepEqual(await openHours(), [16, 17, 21, 22, 23]);
     assert.deepEqual([(await desk(cup)).room.from, (await desk(cup)).room.until], ['18:00', '21:00']);
 
@@ -145,9 +149,22 @@ describe('from the draw to the final', () => {
     const cup = await cupAt('');
     await enter(cup, 4);
     at(`${DAY} 17:00`);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     assert.equal((await desk(cup)).room.from, '17:00');
     assert.deepEqual(await openHours(), [20, 21, 22, 23]);
+  });
+
+  test('a draft asks for no hours of its own: only the date does', async () => {
+    const undated = await cupAt('');
+    await enter(undated, 4);
+    at(`${DAY} 16:00`);
+    await cups.drawBracket(undated.id);
+    assert.equal((await openHours()).length, 8);
+    assert.equal((await desk(undated)).room, null);
+    at(`${DAY} 17:02`);
+    await cups.showBracket(undated.id);
+    assert.equal((await desk(undated)).room.from, '17:05', 'it starts when it is shown, not when it was drawn');
+    assert.deepEqual(await openHours(), [21, 22, 23]);
   });
 
   test('a cup drawn after its start keeps the hours it was given', async () => {
@@ -155,7 +172,7 @@ describe('from the draw to the final', () => {
     await enter(cup, 4);
     await book('21:00');
     at(`${DAY} 18:25`);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     assert.deepEqual((await desk(cup)).room, { from: '18:00', until: '21:00', clashes: [] });
   });
 });
@@ -191,7 +208,7 @@ describe('a date only goes where the room is free', () => {
     await enter(cup, 4);
     const booking = await book('18:00');
     at(`${DAY} 17:15`);
-    await cups.generateBracket(cup.id);
+    await draw(cup.id);
     assert.deepEqual((await desk(cup)).room, {
       from: '17:15', until: '21:00',
       clashes: [{ name: booking.customer_name, reference: booking.booking_reference, from: '6 pm', until: '7 pm' }]
