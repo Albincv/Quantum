@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, Bell, Check, Loader2, MessageCircle, X } from "lucide-react";
 import { cn } from "cn";
@@ -462,6 +463,7 @@ export function BookingStudio({
   const xpEarned = Math.max(1, Math.round((heldMinutes / 60) * XP_PER_HOUR));
 
   const openSlots = slots.filter((s) => s.open);
+  const cupsOn = [...new Map(slots.flatMap((s) => (s.cup ? [[s.cup.id, s.cup] as const] : []))).values()];
   const allClosed = !slotsLoading && !slotsError && slots.length > 0 && openSlots.length === 0;
   const endTime = selectedStart ? until(selectedStart, heldMinutes) : "";
 
@@ -1159,8 +1161,8 @@ export function BookingStudio({
                         key={slot.time}
                         type="button"
                         disabled={waitlistBusy}
-                        aria-label={`${formatTime12(slot.time)} is taken. Join the waitlist for this time.`}
-                        title="Taken. Tap to join the waitlist."
+                        aria-label={`${formatTime12(slot.time)} is ${slot.cup ? `kept for ${slot.cup.title}` : "taken"}. Join the waitlist for this time.`}
+                        title={`${slot.cup ? `Kept for ${slot.cup.title}` : "Taken"}. Tap to join the waitlist.`}
                         onClick={() => {
                           setWaitlistTime(slot.time);
                           void handleJoinWaitlist(slot.time);
@@ -1168,12 +1170,25 @@ export function BookingStudio({
                         className="group/taken flex h-14 flex-col items-center justify-center rounded-2xl border border-dashed border-hairline leading-tight text-fg-subtle/70 tnum transition-colors outline-none hover:border-white/20 hover:text-fg-muted focus-visible:ring-2 focus-visible:ring-focus"
                       >
                         <span className="text-[0.9375rem] line-through group-hover/taken:no-underline">{formatTime12(slot.time)}</span>
-                        <span className="text-[0.6875rem]">Taken</span>
+                        <span className={cn("text-[0.6875rem]", slot.cup && "text-lamp-soft/80")}>{slot.cup ? "Cup" : "Taken"}</span>
                       </button>
                     );
                   })}
                 </div>
               )}
+
+              {cupsOn.map((cup) => (
+                <p key={cup.id} className="mt-4 text-sm text-fg-muted">
+                  The room is kept for {cup.title} that evening.{" "}
+                  <Link
+                    href={`/arena?cup=${encodeURIComponent(cup.id)}`}
+                    onClick={() => onDone?.()}
+                    className="link-line text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  >
+                    See the cup
+                  </Link>
+                </p>
+              ))}
 
               {(allClosed || waitlistStatus) && (
                 <div

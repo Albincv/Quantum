@@ -7,7 +7,7 @@ import { Badge, statusVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NativeSelect } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { formatStampLabel12, formatTime12, inr } from "@/lib/format";
+import { formatEnd12, formatStampLabel12, formatTime12, inr } from "@/lib/format";
 
 /* ------------------------------------------------------------------ types */
 
@@ -35,6 +35,8 @@ export type AdminCup = {
   bracket: number;
   registration_open: boolean;
   champion_username: string | null;
+  /** The hours the room is kept for the cup, and whoever else has it then. */
+  room: { from: string; until: string; clashes: { name: string; reference: string | null; from: string; until: string }[] } | null;
 };
 
 export type AdminRegistration = {
@@ -589,7 +591,16 @@ function CupCard({ cup, registrations, matches, desk }: { cup: AdminCup; registr
           <p className="mt-3 text-sm text-fg-muted">
             {cup.champion_username ? <span className="text-fg">Won by {cup.champion_username}. </span> : null}
             {where}
+            {cup.room
+              ? ` The room is kept for it from ${formatTime12(cup.room.from)}${cup.room.until === "00:00" ? " until closing" : `, and can be booked again from ${formatEnd12(cup.room.until)}`}.`
+              : ""}
           </p>
+          {cup.room?.clashes.map((clash) => (
+            <p key={`${clash.name}${clash.from}`} role="alert" className="mt-2 text-sm text-danger">
+              {clash.name}
+              {clash.reference ? ` (${clash.reference})` : ""} has the room from {clash.from} to {clash.until}. Move one of them.
+            </p>
+          ))}
         </div>
         <Switch
           checked={cup.enabled}

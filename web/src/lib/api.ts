@@ -215,6 +215,8 @@ export type AvailabilitySlot = {
   free_after?: number;
   capacity: number;
   reason: string;
+  /** The cup being played then, when that is all that is in the way. */
+  cup?: { id: string; title: string } | null;
 };
 
 export type AvailabilityResponse = {

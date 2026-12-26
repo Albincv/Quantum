@@ -144,7 +144,8 @@ function endTime12(start, durationHours) {
 function overlaps(startA, durationA, startB, durationB) {
   const a = toMinutes(startA);
   const b = toMinutes(startB);
-  return a < b + durationB * 60 && b < a + durationA * 60;
+  // Whole minutes: hours are fractions, and 70 minutes is not exactly 7/6 of an hour.
+  return a < b + Math.round(durationB * 60) && b < a + Math.round(durationA * 60);
 }
 
 function validISODate(value) {
@@ -711,6 +712,71 @@ async function roomBookingsOn(date) {
   `).all(date);
 }
 
+// Minutes a cup keeps the room beyond its matches, for changeovers and the prize.
+const CUP_SPARE_MINUTES = 10;
+
+/**
+ * The hours a cup has the room on a date, or null. Before the draw it is given as
+ * many matches as its seats could need. Once there is a bracket, it is the matches
+ * that are really in it, and while they run late, the time those left still take.
+ * It comes in a booking's own shape, so both are checked against alike.
+ */
+function cupHoldOn(cup, matches, date) {
+  const slot = Number(cup.match_minutes) || 20;
+  const minuteOf = (stamp) => toMinutes(stamp.slice(11));
+  let start;
+  let end;
+  if (matches.length) {
+    const own = matches.filter((match) => match.status !== 'Bye' && match.scheduled_at?.startsWith(date));
+    const left = own.filter((match) => match.status !== 'Completed').length;
+    if (!left) return null;
+    const starts = own.map((match) => minuteOf(match.scheduled_at));
+    start = Math.min(...starts);
+    end = Math.max(...starts) + slot;
+    if (date === todayISO()) end = Math.max(end, nowMinutes() + left * slot);
+  } else {
+    if (!cup.starts_at?.startsWith(date)) return null;
+    start = minuteOf(cup.starts_at);
+    end = start + (Number(cup.capacity) - 1) * slot;
+  }
+  return {
+    id: cup.id,
+    cup: { id: cup.id, title: cup.title },
+    status: cup.status,
+    start_time: `${String(Math.floor(start / 60)).padStart(2, '0')}:${String(start % 60).padStart(2, '0')}`,
+    duration_hours: (end + CUP_SPARE_MINUTES - start) / 60
+  };
+}
+
+/** The cups that have the room on a date. A cup that is off or finished holds nothing. */
+async function cupHoldsOn(date) {
+  const rows = await db.prepare(`
+    SELECT t.id, t.title, t.status, t.starts_at, t.capacity, t.match_minutes,
+      m.status AS match_status, m.scheduled_at
+    FROM tournaments t LEFT JOIN tournament_matches m ON m.tournament_id = t.id
+    WHERE t.enabled = 1 AND t.status IN ('Open', 'Closed', 'Live')
+    ORDER BY t.sort_order, t.row_seq
+  `).all();
+  const cups = new Map();
+  for (const { match_status, scheduled_at, ...cup } of rows) {
+    if (!cups.has(cup.id)) cups.set(cup.id, { cup, matches: [] });
+    if (match_status) cups.get(cup.id).matches.push({ status: match_status, scheduled_at });
+  }
+  return [...cups.values()].map(({ cup, matches }) => cupHoldOn(cup, matches, date)).filter(Boolean);
+}
+
+/** Everything that has the room on a date: the bookings, and the cups played in it. */
+async function roomTakenOn(date) {
+  return [...await roomBookingsOn(date), ...await cupHoldsOn(date)];
+}
+
+// Why a time can't be booked, in the words the member sees.
+function takenMessage(taken) {
+  return taken.cup
+    ? `The room is kept for ${taken.cup.title} at that time. Pick another slot.`
+    : 'The room is already booked at that time. Pick another slot.';
+}
+
 async function bookableStations(hardwareId) {
   return (await physicalStations()).filter((station) => (
     hardwareOfStation(station) === hardwareId
@@ -733,15 +799,16 @@ async function refreshStations() {
   const today = todayISO();
   const now = nowMinutes();
   const stations = await physicalStations();
+  // One room, so whoever has it now has every station in it.
+  const live = (await roomTakenOn(today)).find((taken) => {
+    const start = toMinutes(taken.start_time);
+    return now >= start && now < start + taken.duration_hours * 60;
+  });
+  const status = !live ? 'Available' : ['Checked-in', 'Live'].includes(live.status) ? 'In-Session' : 'Reserved';
   const update = db.prepare('UPDATE stations SET status = ?, active_booking_ref = ? WHERE id = ?');
   for (const station of stations) {
     if (station.status === 'Maintenance' || station.status === 'Cleaning') continue;
-    const live = (await roomBookingsOn(today)).find((booking) => {
-      const start = toMinutes(booking.start_time);
-      return now >= start && now < start + booking.duration_hours * 60;
-    });
-    if (!live) await update.run('Available', null, station.id);
-    else await update.run(live.status === 'Checked-in' ? 'In-Session' : 'Reserved', live.booking_reference, station.id);
+    await update.run(status, live?.booking_reference ?? null, station.id);
   }
 }
 
@@ -755,8 +822,8 @@ function validDurationMinutes(hardwareId, durationMinutes) {
 }
 
 // Whole hours the room stays free once a session ends, up to closing at midnight.
-function freeHoursAfter(bookings, endMinute) {
-  const next = Math.min(24 * 60, ...bookings.map((booking) => toMinutes(booking.start_time)).filter((start) => start >= endMinute));
+function freeHoursAfter(taken, endMinute) {
+  const next = Math.min(24 * 60, ...taken.map((other) => toMinutes(other.start_time)).filter((start) => start >= endMinute));
   return Math.floor((next - endMinute) / 60);
 }
 
@@ -768,21 +835,22 @@ async function availability({ date, hardwareId, durationMinutes, exceptBookingId
   const today = todayISO();
   const stations = await bookableStations(hardwareId);
   // A booking being moved doesn't stand in its own way.
-  const bookings = (await roomBookingsOn(date)).filter((booking) => booking.id !== exceptBookingId);
+  const taken = (await roomTakenOn(date)).filter((other) => other.id !== exceptBookingId);
   const now = nowMinutes();
   const slots = slotStarts(minutes, hardwareId).filter((time) => {
     if (date < today) return false;
     if (date === today && toMinutes(time) + minutes <= now) return false;
     return true;
   }).map((time) => {
-    const reserved = bookings.some((booking) => (
-      overlaps(time, minutes / 60, booking.start_time, booking.duration_hours)
-    ));
+    const inTheWay = taken.filter((other) => overlaps(time, minutes / 60, other.start_time, other.duration_hours));
+    const reserved = inTheWay.length > 0;
+    // Named only when nothing but a cup is in the way.
+    const cup = reserved && inTheWay.every((other) => other.cup) ? inTheWay[0].cup : null;
     const past = date < today || (date === today && toMinutes(time) + minutes <= now);
     const reason = reserved ? 'Reserved' : stations.length === 0 ? 'Unavailable' : past ? 'Unavailable' : 'Available';
     const open = reason === 'Available' ? 1 : 0;
-    const free_after = open ? freeHoursAfter(bookings, toMinutes(time) + minutes) : 0;
-    return { time, open, free_after, capacity: stations.length > 0 ? 1 : 0, reason };
+    const free_after = open ? freeHoursAfter(taken, toMinutes(time) + minutes) : 0;
+    return { time, open, free_after, capacity: stations.length > 0 ? 1 : 0, reason, cup };
   });
   return { date, hardware: hardwareId, duration_minutes: minutes, capacity: stations.length > 0 ? 1 : 0, slots };
 }
@@ -909,7 +977,7 @@ async function checkMonthlyHour(user, tier, date, exceptBookingId) {
  */
 async function bonusHours({ tier, date, start, hours, requested, exceptBookingId = '' }) {
   const earned = tier.bonus_every ? Math.floor(hours / tier.bonus_every) : 0;
-  const others = (await roomBookingsOn(date)).filter((booking) => booking.id !== exceptBookingId);
+  const others = (await roomTakenOn(date)).filter((other) => other.id !== exceptBookingId);
   const possible = Math.min(earned, freeHoursAfter(others, toMinutes(start) + hours * 60));
   if (requested === undefined || requested === null) return possible;
   const wanted = Number(requested);
@@ -942,14 +1010,14 @@ const BOOKING_CHANNELS = ['website', 'whatsapp', 'lounge'];
 // Taken at the start of every transaction that checks the room and books or moves a
 // session. The API already handles one request at a time; this lock also holds when
 // two API processes share the database, as during a deploy.
-const ROOM_LOCK = 'SELECT pg_advisory_xact_lock(72240001)';
+const lockRoom = () => db.prepare('SELECT pg_advisory_xact_lock(72240001)').get();
 
 async function createBooking(user, input) {
   const priced = await quote(user, input);
   const channel = BOOKING_CHANNELS.includes(input.channel) ? input.channel : 'lounge';
   let booking;
   await db.transaction(async () => {
-    await db.prepare(ROOM_LOCK).get();
+    await lockRoom();
     if (priced.promoId) {
       const applied = await db.prepare(`
         UPDATE promo_codes
@@ -959,13 +1027,12 @@ async function createBooking(user, input) {
       if (applied.changes !== 1) throw fail(409, 'That promo code has reached its usage limit.');
     }
     const stations = await bookableStations(priced.hardware.id);
-    const bookings = await roomBookingsOn(priced.date);
-    const station = stations.find((candidate) => !bookings.some((booking) => (
-      overlaps(priced.start, priced.held, booking.start_time, booking.duration_hours)
-    )));
-    if (!station) {
-      throw fail(409, 'The room is already booked at that time. Pick another slot.');
-    }
+    const inTheWay = (await roomTakenOn(priced.date)).find((taken) => (
+      overlaps(priced.start, priced.held, taken.start_time, taken.duration_hours)
+    ));
+    if (inTheWay) throw fail(409, takenMessage(inTheWay));
+    const station = stations[0];
+    if (!station) throw fail(409, 'The room is closed at that time. Pick another slot.');
     let reference = '';
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const candidate = `BK-QG-${crypto.randomInt(100000, 1000000)}`;
@@ -1210,12 +1277,12 @@ async function rescheduleBooking(userId, bookingId, input = {}) {
     : 0;
   const held = booked + bonus;
   await db.transaction(async () => {
-    await db.prepare(ROOM_LOCK).get();
-    const conflict = (await roomBookingsOn(date)).some((other) => (
+    await lockRoom();
+    const inTheWay = (await roomTakenOn(date)).find((other) => (
       other.id !== booking.id
       && overlaps(start, held, other.start_time, other.duration_hours)
     ));
-    if (conflict) throw fail(409, 'The room is already booked at that time. Pick another slot.');
+    if (inTheWay) throw fail(409, takenMessage(inTheWay));
     await db.prepare('UPDATE bookings SET booking_date = ?, start_time = ?, duration_hours = ?, bonus_hours = ?, points_earned = ? WHERE id = ?')
       .run(date, start, held, bonus, sessionPoints(held), booking.id);
     await db.prepare(`DELETE FROM notifications WHERE booking_id = ? AND template = 'booking_reminder' AND status = 'Queued'`).run(booking.id);
@@ -1632,6 +1699,12 @@ module.exports = {
   nextMemberId,
   refreshStations,
   availability,
+  roomBookingsOn,
+  cupHoldsOn,
+  cupHoldOn,
+  overlaps,
+  endTime12,
+  lockRoom,
   priceBooking,
   createBooking,
   rescheduleBooking,

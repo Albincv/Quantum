@@ -11,7 +11,10 @@
  * the public page only ever sees handles and avatars.
  */
 
-const { db, fail, nowStamp, nid, queueNotification, time12, computeTier, teamSizeFor } = require('./db');
+const {
+  db, fail, nowStamp, nid, queueNotification, time12, endTime12, computeTier, teamSizeFor,
+  availability, roomBookingsOn, cupHoldsOn, cupHoldOn, overlaps, lockRoom, offerWaitlist
+} = require('./db');
 
 const STATION = 'PS5-01';
 const MATCH_MINUTES = 20;
@@ -114,6 +117,63 @@ function displayStatus(tournament, drawn) {
   if (tournament.status === 'Live') return 'Live';
   if (drawn) return 'Bracket set';
   return registrationOpen(tournament, drawn) ? 'Registration open' : 'Registration closed';
+}
+
+/* -------------------------------------------------------------- the room */
+
+/** The day a cup has the room, and its hours that day; null when it needs none. */
+function holdOf(tournament, matches) {
+  if (!Number(tournament.enabled) || tournament.status === 'Completed') return null;
+  const next = matches.find((match) => !isDone(match) && match.scheduled_at);
+  const date = String((matches.length ? next?.scheduled_at : tournament.starts_at) || '').slice(0, 10);
+  const hold = date && date >= nowStamp().slice(0, 10) ? cupHoldOn(tournament, matches, date) : null;
+  return hold && { ...hold, date };
+}
+
+const meets = (a, b) => a.id !== b.id && overlaps(a.start_time, a.duration_hours, b.start_time, b.duration_hours);
+const holder = (taken) => ({
+  name: taken.cup ? taken.cup.title : taken.customer_name,
+  reference: taken.booking_reference || null,
+  from: time12(taken.start_time),
+  until: endTime12(taken.start_time, taken.duration_hours)
+});
+
+/** A cup's date is only taken when the room is free for it: a member's booking comes first. */
+async function requireRoom(tournament) {
+  const hold = holdOf(tournament, await tournamentMatches(tournament.id));
+  if (!hold) return;
+  const others = [...await roomBookingsOn(hold.date), ...await cupHoldsOn(hold.date)].filter((other) => meets(hold, other));
+  if (!others.length) return;
+  const first = holder(others.sort((a, b) => a.start_time.localeCompare(b.start_time))[0]);
+  const needs = `The cup needs the room on ${dayLabel(hold.date)} from ${time12(hold.start_time)} to ${endTime12(hold.start_time, hold.duration_hours)}`;
+  const more = others.length > 1 ? `, and ${others.length - 1} more ${others.length === 2 ? 'is' : 'are'} in the way` : '';
+  throw fail(409, `${needs}, but ${first.name}${first.reference ? ` (${first.reference})` : ''} has it from ${first.from} to ${first.until}${more}. Choose another time, or free those hours first.`);
+}
+
+/** What the desk is told of each cup's hours, and of whoever else has the room in them. */
+async function roomsOf(holds) {
+  const booked = holds.length ? await db.prepare(`
+    SELECT id, customer_name, booking_reference, booking_date AS date, start_time, duration_hours FROM bookings
+    WHERE booking_date = ANY(?) AND status IN ('Confirmed', 'Checked-in') ORDER BY booking_date, start_time
+  `).all(holds.map((hold) => hold.date)) : [];
+  return new Map(holds.map((hold) => {
+    const [hour, minute] = hold.start_time.split(':').map(Number);
+    // Sessions start on the hour, so that is when the room can be booked again.
+    const until = Math.min(24, Math.ceil(Number((hour + minute / 60 + hold.duration_hours).toFixed(4))));
+    return [hold.id, {
+      from: hold.start_time,
+      until: `${String(until % 24).padStart(2, '0')}:00`,
+      clashes: [...booked, ...holds].filter((other) => other.date === hold.date && meets(hold, other)).map(holder)
+    }];
+  }));
+}
+
+/** Members waiting for a day hear of it when a cup gives some of its hours back. */
+async function offerFreedHours(hold) {
+  if (!hold) return;
+  const { slots } = await availability({ date: hold.date, hardwareId: 'ps5', durationMinutes: 60 });
+  const freed = slots.find((slot) => slot.open && overlaps(slot.time, 1, hold.start_time, hold.duration_hours));
+  if (freed) await offerWaitlist(hold.date, freed.time);
 }
 
 /* --------------------------------------------------------------- entries */
@@ -576,15 +636,20 @@ async function createTournament(input) {
   });
   const id = nid('trn');
   const sortOrder = (await db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM tournaments').get()).n;
-  await db.prepare(`
-    INSERT INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order,
-      station, match_minutes, team_size, enabled, countdown)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', '#b39aff', ?, ?, ?, ?, ?, ?)
-  `).run(
-    id, cup.title, game, formatLabel({ capacity: cup.capacity, team_size }), cup.starts_at, cup.entry_fee, cup.prize,
-    cup.capacity, sortOrder, STATION, MATCH_MINUTES, team_size, cup.enabled, cup.countdown
-  );
-  return await getTournament(id);
+  return await db.transaction(async () => {
+    await lockRoom();
+    await db.prepare(`
+      INSERT INTO tournaments (id, title, game, format, starts_at, entry_fee, prize, capacity, status, accent, sort_order,
+        station, match_minutes, team_size, enabled, countdown)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', '#b39aff', ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, cup.title, game, formatLabel({ capacity: cup.capacity, team_size }), cup.starts_at, cup.entry_fee, cup.prize,
+      cup.capacity, sortOrder, STATION, MATCH_MINUTES, team_size, cup.enabled, cup.countdown
+    );
+    const tournament = await getTournament(id);
+    await requireRoom(tournament);
+    return tournament;
+  });
 }
 
 /** Changes a cup: its switch, its date, or its details. Only what is sent changes. */
@@ -609,7 +674,11 @@ async function updateTournament(tournamentId, input = {}) {
   if (cup.enabled && !Number(tournament.enabled) && datePassed({ ...tournament, starts_at: cup.starts_at }, drawn)) {
     throw fail(409, 'Its start date has passed. Choose a new date, or remove the date.');
   }
+  const held = holdOf(tournament, await tournamentMatches(tournament.id));
+  // Only a change that asks for more of the room is checked, so a name or a prize can always be put right.
+  const asksForRoom = moved || (cup.enabled && !Number(tournament.enabled)) || cup.capacity > Number(tournament.capacity);
   await db.transaction(async () => {
+    await lockRoom();
     await db.prepare(`
       UPDATE tournaments
       SET title = ?, prize = ?, entry_fee = ?, capacity = ?, starts_at = ?, countdown = ?, enabled = ?, format = ?
@@ -620,6 +689,7 @@ async function updateTournament(tournamentId, input = {}) {
     );
     const updated = await getTournament(tournament.id);
     if (moved && drawn) await queueFrom(updated, cup.starts_at);
+    if (asksForRoom) await requireRoom(updated);
     if (moved && cup.starts_at) {
       const players = (await registrationsOf(tournament.id))
         .filter((registration) => ['Pending', 'Approved'].includes(registration.status)).flatMap(playersIn);
@@ -627,6 +697,7 @@ async function updateTournament(tournamentId, input = {}) {
     }
     await fillSeats(updated);
   });
+  await offerFreedHours(held);
   return await getTournament(tournament.id);
 }
 
@@ -696,6 +767,7 @@ async function generateBracket(tournamentId) {
   if (approved.some((registration) => !isComplete(tournament, registration))) throw fail(409, 'One of the teams still needs its second player.');
   const size = bracketSize(approved.length);
   const totalRounds = Math.round(Math.log2(size));
+  const held = holdOf(tournament, []);
   await db.transaction(async () => {
     const insert = db.prepare(`
       INSERT INTO tournament_matches (id, tournament_id, round_no, round_label, match_no, status, station)
@@ -729,6 +801,8 @@ async function generateBracket(tournamentId) {
     await queueFrom(tournament, tournament.starts_at > slot ? tournament.starts_at : slot);
     await refreshCup(tournament.id);
   });
+  // With fewer entries than seats the cup is shorter than it was given room for.
+  await offerFreedHours(held);
   return { ok: true, matches: (await tournamentMatches(tournament.id)).filter((match) => match.status !== 'Bye').length };
 }
 
@@ -1337,6 +1411,7 @@ async function adminSnapshot() {
   const matchesByCup = await matchesIn(ids);
   const registrationsByCup = await registrationsIn(ids);
   const champions = await championUsers(all);
+  const rooms = await roomsOf(all.map((tournament) => holdOf(tournament, matchesByCup.get(tournament.id))).filter(Boolean));
   const cups = all
     .map((tournament) => {
       const matches = matchesByCup.get(tournament.id);
@@ -1359,6 +1434,7 @@ async function adminSnapshot() {
           pending: count('Pending'),
           waitlist: count('Waitlist'),
           bracket: matches.length,
+          room: rooms.get(tournament.id) || null,
           champion_username: championsOf(tournament, champions).map((user) => user.username).join(' & ') || null
         },
         registrations: registrations.map((registration) => ({
