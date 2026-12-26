@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Image as ImageIcon, Share2 } from "lucide-react";
+import { Download, Image as ImageIcon, Link2, Share2 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -80,17 +80,17 @@ type Making = { state: "making"; share: number } | { state: "ready"; file: File 
  * film is made here while it is being looked at, so that sharing it is one
  * tap; where the browser can't make films there is always the picture.
  */
-export function StoryDialog({ show, stories, open, onOpenChange }: { show: Show; stories: Story[]; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function StoryDialog({ show, link, stories, open, onOpenChange }: { show: Show; link?: string; stories: Story[]; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[26rem] justify-items-center gap-4 p-5 pt-6 sm:p-6">
-        {open && stories.length ? <StoryBody key={stories[0].id} show={show} stories={stories} /> : null}
+        {open && stories.length ? <StoryBody key={stories[0].id} show={show} link={link} stories={stories} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function StoryBody({ show, stories }: { show: Show; stories: Story[] }) {
+function StoryBody({ show, link, stories }: { show: Show; link?: string; stories: Story[] }) {
   const [id, setId] = useState(stories[0].id);
   const story = stories.find((one) => one.id === id) ?? stories[0];
   const [art, setArt] = useState<Art | null>(null);
@@ -159,6 +159,19 @@ function StoryBody({ show, stories }: { show: Show; stories: Story[] }) {
     }
   }
 
+  /** The cup's address, for a chat: it opens with the cup's own preview. */
+  async function shareLink(path: string) {
+    const url = new URL(path, window.location.origin).href;
+    try {
+      if (navigator.share) return await navigator.share({ title: show.title, url });
+      await navigator.clipboard.writeText(url);
+      setNote("Link copied.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setNote("The link couldn't be copied. Copy it from the address bar.");
+    }
+  }
+
   async function picture(): Promise<File | null> {
     const paper = art && sheet();
     if (!paper) return null;
@@ -220,14 +233,15 @@ function StoryBody({ show, stories }: { show: Show; stories: Story[] }) {
         ) : null}
         <div className="flex gap-2">
           {film && canShare(film) ? (
-            <Button variant="secondary" className="flex-1" onClick={() => save(film)}>
-              <Download /> Save video
+            <Button variant="secondary" className="flex-1" aria-label="Save the video" onClick={() => save(film)}>
+              <Download /> Video
             </Button>
           ) : null}
           <Button
             variant="secondary"
             className="flex-1"
             disabled={!art}
+            aria-label={now.state === "none" ? "Share the picture" : "Save the picture"}
             onClick={() =>
               void picture().then((file) => {
                 if (!file) return;
@@ -236,8 +250,13 @@ function StoryBody({ show, stories }: { show: Show; stories: Story[] }) {
               })
             }
           >
-            <ImageIcon /> {now.state === "none" ? "Share the picture" : "Save picture"}
+            <ImageIcon /> Picture
           </Button>
+          {link ? (
+            <Button variant="secondary" className="flex-1" aria-label="Share the link to the cup" onClick={() => void shareLink(link)}>
+              <Link2 /> Link
+            </Button>
+          ) : null}
         </div>
         <p className="min-h-[1.4em] text-center text-[0.8125rem] text-fg-subtle">
           {note || (now.state === "none" ? "This browser can't make videos, but the picture is ready." : film && canShare(film) ? "Pick Instagram, then Story." : "")}

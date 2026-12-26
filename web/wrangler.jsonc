@@ -12,8 +12,9 @@
     // site's own 404 page.
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
-    // Only API calls run the Worker; pages and files never do.
-    "run_worker_first": ["/api/*"]
+    // API calls run the Worker, and so does the Arena, whose links to a cup
+    // get that cup's own preview. Every other page and file never does.
+    "run_worker_first": ["/api/*", "/arena"]
   },
   // API_ORIGIN (the Render address) is set in the dashboard, under
   // Settings → Variables and Secrets; keep it there across deploys.

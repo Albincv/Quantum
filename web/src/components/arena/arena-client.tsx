@@ -29,11 +29,13 @@ import { CupView } from "./cup-view";
 
 type DetailResult = { id: string; tournament: TournamentDetail | null };
 
-/** ?cup=<id> from the member Tournaments page. Read on the client only. */
+/** ?cup=<id>, from a shared link or the member Tournaments page. Read on the client only. */
 function cupFromUrl(): string {
   if (typeof window === "undefined") return "";
   return new URLSearchParams(window.location.search).get("cup") || "";
 }
+
+const cupLink = (id: string) => `/arena?cup=${encodeURIComponent(id)}`;
 
 /** A side's faces: one, or two overlapping for a team. */
 function Faces({ side, size }: { side: { avatar: string; partner?: CupPlayer | null }; size: number }) {
@@ -453,7 +455,11 @@ export function ArenaClient() {
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      // The address follows, so that a copied one opens this cup.
+                      window.history.replaceState(null, "", cupLink(item.id));
+                    }}
                     className={cn(
                       "press h-10 shrink-0 rounded-full border px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus",
                       active ? "border-transparent bg-fg text-canvas" : "border-hairline-strong text-fg-muted hover:border-white/25 hover:text-fg",
@@ -484,6 +490,7 @@ export function ArenaClient() {
         ) : (
           <CupView
             cup={cup}
+            link={cupLink(cup.id)}
             action={action}
             panel={panel}
             aside={<HallOfFame champions={data?.hall_of_fame ?? []} />}

@@ -121,6 +121,7 @@ function BoutRow({ bout, onOpen }: { bout: Bout; onOpen: () => void }) {
  */
 export function CupView({
   cup,
+  link,
   action,
   panel,
   aside,
@@ -128,6 +129,8 @@ export function CupView({
   remember = true,
 }: {
   cup: TournamentDetail;
+  /** The cup's own address on the site; a practice cup has none. */
+  link?: string;
   /** Entering, checking in, withdrawing. */
   action?: ReactNode;
   /** The visitor's own entry. */
@@ -257,7 +260,7 @@ export function CupView({
           {aside}
         </div>
       </section>
-      <StoryDialog show={show} stories={stories} open={sharing} onOpenChange={setSharing} />
+      <StoryDialog show={show} link={link} stories={stories} open={sharing} onOpenChange={setSharing} />
     </>
   );
 }
